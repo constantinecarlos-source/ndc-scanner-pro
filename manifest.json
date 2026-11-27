@@ -1,0 +1,53 @@
+{
+  "name": "NDC Scanner Pro — IV Pharmacy",
+  "short_name": "NDC Scanner Pro",
+  "description": "Escáner GS1/NDC, fichas IV verificadas FDA/DailyMed, piggyback habitual, calculadora IV, compounding y USP <797>/<800>.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#081320",
+  "theme_color": "#081320",
+  "lang": "es",
+  "categories": ["medical", "utilities", "productivity"],
+  "icons": [
+    {
+      "src": "icon192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Escanear Vial",
+      "short_name": "Escanear",
+      "url": "./index.html?view=scanner",
+      "icons": [{ "src": "icon192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Calculadora IV",
+      "short_name": "Calcular",
+      "url": "./index.html?view=calculator",
+      "icons": [{ "src": "icon192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Modo Compounding",
+      "short_name": "Compounding",
+      "url": "./index.html?view=compounding",
+      "icons": [{ "src": "icon192.png", "sizes": "192x192" }]
+    }
+  ]
+}

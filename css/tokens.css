@@ -1,0 +1,131 @@
+/**
+ * NDC Scanner Pro — IV Pharmacy
+ * Samsung One UI Inspired Design Tokens (Dark & Light Themes)
+ * Primary Palette: Clinical Deep Navy, Teal Turquoise, Clean White, Slate Gray
+ * Alert Colors (Strictly reserved for clinical/safety alerts): Red & Amber
+ */
+
+:root {
+  /* Typography */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+  --font-mono: 'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+
+  /* Spacing & Radii (One UI generous curves) */
+  --radius-sm: 12px;
+  --radius-md: 18px;
+  --radius-lg: 24px;
+  --radius-xl: 28px;
+  --radius-pill: 999px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* Touch targets (Galaxy S25 Ultra one-handed ergonomic minimums) */
+  --touch-min: 48px;
+  --bottom-nav-h: 72px;
+
+  /* Brand & Clinical Accents */
+  --teal-400: #2dd4bf;
+  --teal-500: #14b8a6;
+  --teal-600: #0d9488;
+  --teal-700: #0f766e;
+
+  --navy-950: #07111d;
+  --navy-900: #0b1929;
+  --navy-850: #102236;
+  --navy-800: #162d46;
+  --navy-700: #213e5d;
+
+  /* Clinical Alert Semantics (reserved strictly for safety alerts) */
+  --danger-bg: rgba(220, 38, 38, 0.14);
+  --danger-fg: #fca5a5;
+  --danger-strong: #ef4444;
+  --danger-border: rgba(239, 68, 68, 0.42);
+
+  --warn-bg: rgba(217, 119, 6, 0.15);
+  --warn-fg: #fcd34d;
+  --warn-strong: #f59e0b;
+  --warn-border: rgba(245, 158, 11, 0.42);
+
+  --ok-bg: rgba(20, 184, 166, 0.14);
+  --ok-fg: #5eead4;
+  --ok-strong: #14b8a6;
+  --ok-border: rgba(20, 184, 166, 0.38);
+
+  --protocol-bg: rgba(56, 189, 248, 0.14);
+  --protocol-fg: #7dd3fc;
+  --protocol-border: rgba(56, 189, 248, 0.36);
+
+  /* Default Dark Theme Surfaces (One UI Dark) */
+  --bg-app: #081320;
+  --bg-surface: #112134;
+  --bg-surface-elevated: #172b42;
+  --bg-input: #0a1726;
+  --bg-subtle: rgba(255, 255, 255, 0.045);
+
+  --text-primary: #f1f6fb;
+  --text-secondary: #a8bdd4;
+  --text-muted: #7b93ae;
+  --text-on-accent: #042422;
+
+  --accent: #22c7b8;
+  --accent-hover: #14b8a6;
+  --accent-soft: rgba(34, 199, 184, 0.14);
+
+  --border-subtle: rgba(168, 189, 212, 0.14);
+  --border-strong: rgba(168, 189, 212, 0.28);
+
+  --shadow-card: 0 4px 20px rgba(0, 0, 0, 0.24);
+  --shadow-float: 0 10px 32px rgba(0, 0, 0, 0.42);
+
+  --transition-fast: 150ms cubic-bezier(0.2, 0, 0, 1);
+  --transition-med: 240ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* Light Theme (One UI Daylight — Clean Hospital White & Navy) */
+[data-theme='light'] {
+  --bg-app: #f1f5f9;
+  --bg-surface: #ffffff;
+  --bg-surface-elevated: #f8fafc;
+  --bg-input: #f1f5f9;
+  --bg-subtle: rgba(11, 25, 41, 0.04);
+
+  --text-primary: #0b1929;
+  --text-secondary: #334e68;
+  --text-muted: #627d98;
+  --text-on-accent: #ffffff;
+
+  --accent: #0d9488;
+  --accent-hover: #0f766e;
+  --accent-soft: rgba(13, 148, 136, 0.11);
+
+  --border-subtle: rgba(15, 23, 42, 0.09);
+  --border-strong: rgba(15, 23, 42, 0.2);
+
+  --danger-bg: #fef2f2;
+  --danger-fg: #991b1b;
+  --danger-strong: #dc2626;
+  --danger-border: rgba(220, 38, 38, 0.3);
+
+  --warn-bg: #fffbeb;
+  --warn-fg: #92400e;
+  --warn-strong: #d97706;
+  --warn-border: rgba(217, 119, 6, 0.32);
+
+  --ok-bg: #f0fdfa;
+  --ok-fg: #115e59;
+  --ok-strong: #0d9488;
+  --ok-border: rgba(13, 148, 136, 0.28);
+
+  --protocol-bg: #f0f9ff;
+  --protocol-fg: #075985;
+  --protocol-border: rgba(2, 132, 199, 0.28);
+
+  --shadow-card: 0 2px 12px rgba(11, 25, 41, 0.06);
+  --shadow-float: 0 12px 32px rgba(11, 25, 41, 0.14);
+}
