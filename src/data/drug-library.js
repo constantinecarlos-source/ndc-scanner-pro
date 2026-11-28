@@ -3219,3 +3219,240 @@ export function getComparableGroups() {
   }
   return Object.values(byGeneric).filter((arr) => arr.length >= 2);
 }
+
+/**
+ * Per-NDC exact vial strength & reconstitution overrides for multi-strength SPLs in DRUG_LIBRARY.
+ * Ensures scanning a 500 mg vial shows ONLY 500 mg data (not 1 g or 2 g!).
+ */
+const NDC_PRESENTATION_OVERRIDES = {
+  // Vancomycin Meitheal: 500 mg vs 1 g
+  '71288-022-10': {
+    exactVialStrength: '500 mg',
+    strength: '500 mg / vial (Vial individual SDV)',
+    presentation: 'Polvo liofilizado estéril · Vial 500 mg (10 mL SDV)',
+    reconstitution: { volumeMl: 10, volumeText: '10 mL de SWFI para este vial de 500 mg', resultingConcentration: '50 mg/mL', resultingVolume: 'Aproximadamente 10 mL' },
+    dilution: {
+      recommendedVolume: 'Al menos 100 mL de solución de infusión para 500 mg (≤ 5 mg/mL)',
+      piggybackHabitual: {
+        doseLabel: '500 mg IV',
+        nominalVolumeMl: 100,
+        diluent: 'NSS 0.9%',
+        nominalConcentration: '5 mg/mL (en 100 mL nominales)',
+        tier: 'OFFICIAL_MANUFACTURER',
+        officialLabelBasis: 'La etiqueta de Meitheal exige al menos 100 mL para 500 mg (≤ 5 mg/mL).',
+        referenceNote: 'Bolsa de 100 mL NSS 0.9% cumple el mínimo oficial de etiqueta para 500 mg (infusión ≥ 60 min).',
+      },
+    },
+    administration: { infusionTime: 'Mínimo 60 minutos para 500 mg (≤ 10 mg/min)' },
+    calcPreset: { doseValue: 500, vialStrengthValue: 500, reconDiluentPerVialMl: 10, nominalBagVolumeMl: 100, infusionTimeMinutes: 60 },
+  },
+  '71288-022-11': {
+    exactVialStrength: '500 mg',
+    strength: '500 mg / vial (Caja de 10 viales SDV)',
+    presentation: 'Caja de 10 viales · Polvo liofilizado 500 mg c/u (SDV)',
+    reconstitution: { volumeMl: 10, volumeText: '10 mL de SWFI por vial de 500 mg', resultingConcentration: '50 mg/mL', resultingVolume: 'Aproximadamente 10 mL' },
+    dilution: { recommendedVolume: 'Al menos 100 mL de solución de infusión para 500 mg (≤ 5 mg/mL)' },
+    calcPreset: { doseValue: 500, vialStrengthValue: 500, reconDiluentPerVialMl: 10, nominalBagVolumeMl: 100, infusionTimeMinutes: 60 },
+  },
+  '71288-023-20': {
+    exactVialStrength: '1 g (1,000 mg)',
+    strength: '1 g (1,000 mg) / vial (Vial individual SDV)',
+    presentation: 'Polvo liofilizado estéril · Vial 1 g (20 mL SDV)',
+    reconstitution: { volumeMl: 20, volumeText: '20 mL de SWFI para este vial de 1 g', resultingConcentration: '50 mg/mL', resultingVolume: 'Aproximadamente 20 mL' },
+  },
+  '71288-023-21': {
+    exactVialStrength: '1 g (1,000 mg)',
+    strength: '1 g (1,000 mg) / vial (Caja de 10 viales SDV)',
+    presentation: 'Caja de 10 viales · Polvo liofilizado 1 g c/u (SDV)',
+    reconstitution: { volumeMl: 20, volumeText: '20 mL de SWFI por vial de 1 g', resultingConcentration: '50 mg/mL', resultingVolume: 'Aproximadamente 20 mL' },
+  },
+
+  // Cefepime Sagent: 1 g vs 2 g
+  '25021-121-20': {
+    exactVialStrength: '1 g (1,000 mg)',
+    strength: '1 g (1,000 mg) / vial (SDV)',
+    presentation: 'Polvo estéril para inyección · Vial 1 g (20 mL SDV)',
+    reconstitution: { volumeMl: 10, volumeText: '10 mL de SWFI, NSS 0.9% o D5W para este vial de 1 g (IV)', resultingConcentration: '~100 mg/mL', resultingVolume: '~11.3 mL', powderDisplacement: '~1.3 mL para vial de 1 g' },
+    dilution: {
+      piggybackHabitual: {
+        doseLabel: '1 g IV',
+        nominalVolumeMl: 50,
+        diluent: 'NSS 0.9% o D5W',
+        nominalConcentration: '20 mg/mL (en 50 mL nominales)',
+        tier: 'OFFICIAL_MANUFACTURER',
+        officialLabelBasis: 'SPL Sagent indica diluir en 50–100 mL manteniendo 1–40 mg/mL.',
+        referenceNote: '50 mL NSS 0.9% (20 mg/mL) cumple directamente el SPL para 1 g.',
+      },
+    },
+    calcPreset: { doseValue: 1000, vialStrengthValue: 1000, reconstitutedConcValue: 100, reconDiluentPerVialMl: 10, nominalBagVolumeMl: 50 },
+  },
+  '25021-122-50': {
+    exactVialStrength: '2 g (2,000 mg)',
+    strength: '2 g (2,000 mg) / vial (SDV)',
+    presentation: 'Polvo estéril para inyección · Vial 2 g (50 mL SDV)',
+    reconstitution: { volumeMl: 10, volumeText: '10 mL de SWFI, NSS 0.9% o D5W para este vial de 2 g (IV)', resultingConcentration: '~160 mg/mL', resultingVolume: '~12.5 mL', powderDisplacement: '~2.5 mL para vial de 2 g' },
+    calcPreset: { doseValue: 2000, vialStrengthValue: 2000, reconstitutedConcValue: 160, reconDiluentPerVialMl: 10, nominalBagVolumeMl: 100 },
+  },
+
+  // Ceftazidime Sagent: 1 g vs 2 g
+  '25021-127-20': {
+    exactVialStrength: '1 g (1,000 mg)',
+    strength: '1 g (1,000 mg) / vial (SDV)',
+    presentation: 'Polvo estéril · Vial 1 g (SDV)',
+    reconstitution: { volumeMl: 10, volumeText: '10 mL de SWFI para este vial de 1 g', resultingConcentration: '100 mg/mL', resultingVolume: '~10.6 mL', powderDisplacement: '~0.6 mL para vial de 1 g' },
+    calcPreset: { doseValue: 1000, vialStrengthValue: 1000, reconstitutedConcValue: 100, reconDiluentPerVialMl: 10, nominalBagVolumeMl: 50 },
+  },
+  '25021-128-50': {
+    exactVialStrength: '2 g (2,000 mg)',
+    strength: '2 g (2,000 mg) / vial (SDV)',
+    presentation: 'Polvo estéril · Vial 2 g (SDV)',
+    reconstitution: { volumeMl: 10, volumeText: '10 mL de SWFI para este vial de 2 g', resultingConcentration: '170 mg/mL', resultingVolume: '~11.5 mL', powderDisplacement: '~1.5 mL para vial de 2 g' },
+    calcPreset: { doseValue: 2000, vialStrengthValue: 2000, reconstitutedConcValue: 170, reconDiluentPerVialMl: 10, nominalBagVolumeMl: 100 },
+  },
+
+  // Ceftaroline (Teflaro): 400 mg vs 600 mg
+  '0456-0400-01': {
+    exactVialStrength: '400 mg',
+    strength: '400 mg / vial (SDV)',
+    presentation: 'TEFLARO · Vial 400 mg (SDV)',
+    reconstitution: { volumeMl: 20, volumeText: '20 mL de SWFI para este vial de 400 mg', resultingConcentration: '20 mg/mL', resultingVolume: 'Aproximadamente 20 mL' },
+    calcPreset: { doseValue: 400, vialStrengthValue: 400, reconstitutedConcValue: 20, reconDiluentPerVialMl: 20, nominalBagVolumeMl: 50 },
+  },
+  '0456-0400-10': {
+    exactVialStrength: '400 mg',
+    strength: '400 mg / vial (Caja de 10 viales SDV)',
+    presentation: 'TEFLARO · Caja de 10 viales de 400 mg',
+    reconstitution: { volumeMl: 20, volumeText: '20 mL de SWFI por vial de 400 mg', resultingConcentration: '20 mg/mL', resultingVolume: 'Aproximadamente 20 mL' },
+    calcPreset: { doseValue: 400, vialStrengthValue: 400, reconstitutedConcValue: 20, reconDiluentPerVialMl: 20, nominalBagVolumeMl: 50 },
+  },
+  '0456-0600-01': {
+    exactVialStrength: '600 mg',
+    strength: '600 mg / vial (SDV)',
+    presentation: 'TEFLARO · Vial 600 mg (SDV)',
+    reconstitution: { volumeMl: 20, volumeText: '20 mL de SWFI para este vial de 600 mg', resultingConcentration: '30 mg/mL', resultingVolume: 'Aproximadamente 20 mL' },
+    calcPreset: { doseValue: 600, vialStrengthValue: 600, reconstitutedConcValue: 30, reconDiluentPerVialMl: 20, nominalBagVolumeMl: 50 },
+  },
+
+  // Meropenem Xellia: 500 mg vs 1 g
+  '70594-075-01': {
+    exactVialStrength: '500 mg',
+    strength: '500 mg / vial (SDV)',
+    presentation: 'Polvo estéril · Vial 500 mg (SDV)',
+    reconstitution: { volumeMl: 10, volumeText: '10 mL de SWFI para este vial de 500 mg', resultingConcentration: '50 mg/mL', resultingVolume: 'Aproximadamente 10 mL' },
+    calcPreset: { doseValue: 500, vialStrengthValue: 500, reconstitutedConcValue: 50, reconDiluentPerVialMl: 10, nominalBagVolumeMl: 50 },
+  },
+  '70594-075-02': {
+    exactVialStrength: '500 mg',
+    strength: '500 mg / vial (Caja SDV)',
+    presentation: 'Polvo estéril · Vial 500 mg (SDV)',
+    reconstitution: { volumeMl: 10, volumeText: '10 mL de SWFI por vial de 500 mg', resultingConcentration: '50 mg/mL', resultingVolume: 'Aproximadamente 10 mL' },
+    calcPreset: { doseValue: 500, vialStrengthValue: 500, reconstitutedConcValue: 50, reconDiluentPerVialMl: 10, nominalBagVolumeMl: 50 },
+  },
+  '70594-076-01': {
+    exactVialStrength: '1 g (1,000 mg)',
+    strength: '1 g (1,000 mg) / vial (SDV)',
+    presentation: 'Polvo estéril · Vial 1 g (SDV)',
+    reconstitution: { volumeMl: 20, volumeText: '20 mL de SWFI para este vial de 1 g', resultingConcentration: '50 mg/mL', resultingVolume: 'Aproximadamente 20 mL' },
+    calcPreset: { doseValue: 1000, vialStrengthValue: 1000, reconstitutedConcValue: 50, reconDiluentPerVialMl: 20, nominalBagVolumeMl: 100 },
+  },
+
+  // Ampicillin/Sulbactam Meitheal: 1.5 g vs 3 g
+  '71288-031-91': {
+    exactVialStrength: '1.5 g (1,500 mg)',
+    strength: '1.5 g (1 g amp / 0.5 g sulb) / vial (SDV)',
+    presentation: 'Polvo estéril · Vial 1.5 g (SDV)',
+    reconstitution: { volumeMl: 3.2, volumeText: '3.2 mL de SWFI para este vial de 1.5 g', resultingConcentration: '375 mg/mL (250 mg amp + 125 mg sulb/mL)', resultingVolume: '4 mL', powderDisplacement: '~0.8 mL para vial de 1.5 g' },
+    calcPreset: { doseValue: 1500, vialStrengthValue: 1500, reconstitutedConcValue: 375, reconDiluentPerVialMl: 3.2, nominalBagVolumeMl: 50 },
+  },
+  '71288-032-91': {
+    exactVialStrength: '3 g (3,000 mg)',
+    strength: '3 g (2 g amp / 1 g sulb) / vial (SDV)',
+    presentation: 'Polvo estéril · Vial 3 g (SDV)',
+    reconstitution: { volumeMl: 6.4, volumeText: '6.4 mL de SWFI para este vial de 3 g', resultingConcentration: '375 mg/mL (250 mg amp + 125 mg sulb/mL)', resultingVolume: '8 mL', powderDisplacement: '~1.6 mL para vial de 3 g' },
+    calcPreset: { doseValue: 3000, vialStrengthValue: 3000, reconstitutedConcValue: 375, reconDiluentPerVialMl: 6.4, nominalBagVolumeMl: 100 },
+  },
+
+  // Micafungin Sagent: 50 mg vs 100 mg
+  '25021-190-10': {
+    exactVialStrength: '50 mg',
+    strength: '50 mg / vial (SDV)',
+    presentation: 'Polvo liofilizado · Vial 50 mg (SDV)',
+    reconstitution: { volumeMl: 5, volumeText: '5 mL de NSS 0.9% (o D5W) para este vial de 50 mg', resultingConcentration: '10 mg/mL', resultingVolume: '5 mL' },
+    calcPreset: { doseValue: 50, vialStrengthValue: 50, reconstitutedConcValue: 10, reconDiluentPerVialMl: 5, nominalBagVolumeMl: 100 },
+  },
+  '25021-190-11': {
+    exactVialStrength: '100 mg',
+    strength: '100 mg / vial (SDV)',
+    presentation: 'Polvo liofilizado · Vial 100 mg (SDV)',
+    reconstitution: { volumeMl: 5, volumeText: '5 mL de NSS 0.9% (o D5W) para este vial de 100 mg', resultingConcentration: '20 mg/mL', resultingVolume: '5 mL' },
+    calcPreset: { doseValue: 100, vialStrengthValue: 100, reconstitutedConcValue: 20, reconDiluentPerVialMl: 5, nominalBagVolumeMl: 100 },
+  },
+
+  // Caspofungin Sagent: 50 mg vs 70 mg
+  '25021-194-10': {
+    exactVialStrength: '50 mg',
+    strength: '50 mg / vial (SDV)',
+    presentation: 'Polvo liofilizado · Vial 50 mg (SDV)',
+    reconstitution: { volumeMl: 10.8, volumeText: 'Añadir 10.8 mL de diluyente SIN dextrosa y extraer 10 mL (= 50 mg exactos)', resultingConcentration: '5 mg/mL', resultingVolume: '10.8 mL (extraer 10 mL = 50 mg)' },
+    calcPreset: { doseValue: 50, vialStrengthValue: 50, reconstitutedConcValue: 5, reconDiluentPerVialMl: 10.8, nominalBagVolumeMl: 250 },
+  },
+  '25021-195-10': {
+    exactVialStrength: '70 mg',
+    strength: '70 mg / vial (SDV)',
+    presentation: 'Polvo liofilizado · Vial 70 mg (SDV)',
+    reconstitution: { volumeMl: 10.8, volumeText: 'Añadir 10.8 mL de diluyente SIN dextrosa y extraer 10 mL (= 70 mg exactos)', resultingConcentration: '7 mg/mL', resultingVolume: '10.8 mL (extraer 10 mL = 70 mg)' },
+    calcPreset: { doseValue: 70, vialStrengthValue: 70, reconstitutedConcValue: 7, reconDiluentPerVialMl: 10.8, nominalBagVolumeMl: 250 },
+  },
+
+  // Ondansetron Eugia: 4 mg/2 mL SDV vs 40 mg/20 mL MDV
+  '55150-125-02': {
+    exactVialStrength: '4 mg / 2 mL (2 mg/mL)',
+    strength: '4 mg / 2 mL (2 mg/mL · Vial SDV)',
+    presentation: 'Solución inyectable · 4 mg / 2 mL (Single-Dose Vial libre de preservativos)',
+    vialType: 'SDV',
+    vialTypeLabel: 'Single-Dose Vial (Libre de preservativos)',
+    preservative: 'Libre de preservativos (SDV 4 mg/2 mL)',
+    calcPreset: { doseValue: 4, vialStrengthValue: 4, reconstitutedConcValue: 2, vialType: 'SDV' },
+  },
+  '55150-126-20': {
+    exactVialStrength: '40 mg / 20 mL (2 mg/mL)',
+    strength: '40 mg / 20 mL (2 mg/mL · Vial MDV)',
+    presentation: 'Solución inyectable · 40 mg / 20 mL (Multiple-Dose Vial con parabenos)',
+    vialType: 'MDV',
+    vialTypeLabel: 'Multiple-Dose Vial (Contiene parabenos — desechar 28 días tras punción USP <797>)',
+    preservative: 'Contiene metilparabeno y propilparabeno (MDV 40 mg/20 mL)',
+    calcPreset: { doseValue: 8, vialStrengthValue: 40, reconstitutedConcValue: 2, vialType: 'MDV' },
+  },
+};
+
+/**
+ * Specializes a library monograph to the EXACT scanned NDC presentation (e.g. 500 mg vs 1 g vs 2 g)
+ * so the technician sees ONLY the exact vial's strength, diluent volume, and calculator preset!
+ * @param {object} monograph
+ * @param {string} matchedNdc
+ * @returns {object}
+ */
+export function specializeMonographForNdc(monograph, matchedNdc) {
+  if (!monograph) return monograph;
+  const ov = matchedNdc ? NDC_PRESENTATION_OVERRIDES[matchedNdc] : null;
+  if (!ov) {
+    return {
+      ...monograph,
+      matchedNdc: matchedNdc || monograph.packageNdcs?.[0] || null,
+    };
+  }
+  return {
+    ...monograph,
+    matchedNdc,
+    exactVialStrength: ov.exactVialStrength || monograph.exactVialStrength || null,
+    strength: ov.strength || monograph.strength,
+    presentation: ov.presentation || monograph.presentation,
+    vialType: ov.vialType || monograph.vialType,
+    vialTypeLabel: ov.vialTypeLabel || monograph.vialTypeLabel,
+    preservative: ov.preservative || monograph.preservative,
+    reconstitution: { ...monograph.reconstitution, ...(ov.reconstitution || {}) },
+    dilution: { ...monograph.dilution, ...(ov.dilution || {}) },
+    administration: { ...monograph.administration, ...(ov.administration || {}) },
+    calcPreset: monograph.calcPreset ? { ...monograph.calcPreset, ...(ov.calcPreset || {}) } : null,
+  };
+}

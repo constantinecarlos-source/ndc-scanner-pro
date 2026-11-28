@@ -142,6 +142,19 @@ export function renderMonographView(ctx, monograph, scanContext = null) {
           niosh.status === 'HAZARDOUS' ? provenanceBadge('HAZARDOUS') : null
         )
       ),
+      monograph.exactVialStrength
+        ? h(
+            'div',
+            { className: 'alert-box alert-ok', style: 'display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px' },
+            h(
+              'div',
+              {},
+              h('div', { style: 'font-size:0.74rem;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;opacity:0.9' }, `Potencia exacta de este vial (NDC ${primaryNdc})`),
+              h('div', { className: 'big-metric', style: 'font-size:1.55rem;color:inherit;margin-top:2px' }, monograph.exactVialStrength)
+            ),
+            h('span', { className: 'badge badge-verified' }, monograph.vialType || 'Vial')
+          )
+        : null,
       h(
         'div',
         { className: 'kv-grid', style: 'margin-bottom:14px' },
@@ -741,6 +754,50 @@ function kv(label, value, isMono = false) {
 
 function renderSplTableBlock(title, tbl) {
   if (!tbl?.rows?.length) return null;
+  const headerRow = tbl.rows[0];
+  const matchedIdxSet = new Set(tbl.matchedRowIndices || []);
+  const hasMatches = matchedIdxSet.size > 0;
+
+  const makeRow = (cells, isHeader = false, isHighlight = false) =>
+    h(
+      'tr',
+      { style: isHighlight ? 'background:var(--ok-bg);font-weight:800;color:var(--ok-fg)' : '' },
+      ...cells.map((c) => h(isHeader ? 'th' : 'td', { style: 'padding:7px 8px' }, c))
+    );
+
+  // If the scanned vial's exact strength matched row(s) in this table, show ONLY header + matching row(s) first!
+  if (hasMatches) {
+    const matchedRows = tbl.rows.filter((_, i) => matchedIdxSet.has(i));
+    const otherRows = tbl.rows.slice(1).filter((_, i) => !matchedIdxSet.has(i + 1));
+
+    return h(
+      'div',
+      { style: 'margin-top:12px;overflow-x:auto;border:1.5px solid var(--ok-border);border-radius:14px;padding:10px;background:var(--bg-input)' },
+      h('div', { className: 'section-label', style: 'margin-bottom:8px' }, `${title} · Filtrada para tu vial`),
+      h(
+        'table',
+        { className: 'compare-table', style: 'font-size:0.84rem' },
+        h('tbody', {}, makeRow(headerRow, true, false), ...matchedRows.map((r) => makeRow(r, false, true)))
+      ),
+      otherRows.length
+        ? h(
+            'details',
+            { className: 'disclosure', style: 'margin-top:8px;padding:8px 12px' },
+            h('summary', { style: 'font-size:0.8rem' }, `Ver otras ${otherRows.length} potencia(s) del mismo insert`),
+            h(
+              'div',
+              { className: 'disclosure-body', style: 'overflow-x:auto' },
+              h(
+                'table',
+                { className: 'compare-table', style: 'font-size:0.8rem' },
+                h('tbody', {}, makeRow(headerRow, true, false), ...otherRows.slice(0, 12).map((r) => makeRow(r, false, false)))
+              )
+            )
+          )
+        : null
+    );
+  }
+
   const rows = tbl.rows.slice(0, 14);
   return h(
     'div',
@@ -749,17 +806,7 @@ function renderSplTableBlock(title, tbl) {
     h(
       'table',
       { className: 'compare-table', style: 'font-size:0.82rem' },
-      h(
-        'tbody',
-        {},
-        ...rows.map((cells, idx) =>
-          h(
-            'tr',
-            {},
-            ...cells.map((c) => h(idx === 0 ? 'th' : 'td', { style: 'padding:6px 8px' }, c))
-          )
-        )
-      )
+      h('tbody', {}, ...rows.map((cells, idx) => makeRow(cells, idx === 0, false)))
     )
   );
 }

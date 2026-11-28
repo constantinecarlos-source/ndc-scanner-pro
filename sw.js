@@ -6,7 +6,7 @@
  * - Supports controlled version updates via SKIP_WAITING message
  */
 
-const CACHE_VERSION = 'ndc-scanner-pro-v2.1.0';
+const CACHE_VERSION = 'ndc-scanner-pro-v2.2.0';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',

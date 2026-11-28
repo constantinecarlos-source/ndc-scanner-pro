@@ -1,22 +1,20 @@
 /**
  * @module data/api-client
- * Multi-Source Official Drug Resolution Engine:
- *   1. Verified Offline Home-Infusion Library (instant, works offline)
- *   2. openFDA Drug Label API (by package_ndc, then product_ndc fallback!)
- *   3. NIH/NLM RxNav NDC Properties + RxCUI Name API (resolves 10d/11d NDC -> SPL set_id -> openFDA by set_id/spl_set_id!)
- *   4. openFDA National Drug Code Directory API (then upgrades via openFDA Label by product_ndc!)
- *   5. Android Native DailyMed REST API v2 Bridge (when running inside native APK)
- *   6. Local Offline Cache fallback (when offline or APIs unavailable, with staleness alerts)
+ * Multi-Source Official Drug Resolution Engine with Exact Per-NDC Strength Identification:
+ *   1. Verified Offline Home-Infusion Library (specialized per exact package NDC!)
+ *   2. Parallel Exact NDC Strength lookup (openFDA NDC Directory + NIH RxNav RxCUI)
+ *   3. openFDA Drug Label API (by package_ndc, then product_ndc, then RxNav spl_set_id!)
+ *   4. Android Native DailyMed REST API v2 Bridge (when running inside native APK)
+ *   5. Local Offline Cache fallback (when offline or APIs unavailable, with staleness alerts)
  *
  * SAFETY:
  * - Never sends patient identifiers, lot numbers, or serial numbers to external APIs.
- * - Only queries drug NDCs, SPL set IDs, or generic/brand drug names.
  * - Detects ambiguous NDC matches and asks user confirmation rather than guessing.
  */
 
 import { parseBarcode } from '../core/gs1-parser.js';
 import { gtinToNdcCandidates, normalizeNdc } from '../core/ndc-normalizer.js';
-import { searchLocalLibrary } from './drug-library.js';
+import { searchLocalLibrary, specializeMonographForNdc } from './drug-library.js';
 import { buildMonographFromOpenFdaLabel, buildMonographFromDirectory } from './label-extractor.js';
 import { cacheOfflineMonograph, searchOfflineCache } from './storage.js';
 
@@ -83,6 +81,79 @@ async function queryRxNavNdc(ndcString, opts) {
   return results;
 }
 
+/**
+ * Queries FDA NDC Directory (and RxNav concept name if needed) to obtain the EXACT strength
+ * and packaging description for a specific scanned package NDC (distinguishing 500 mg vs 1 g vs 2 g!).
+ */
+async function fetchExactNdcDetail(ndcCandidates10, ndc11Candidates, isProductOnly, opts) {
+  if (!ndcCandidates10?.length) return {};
+  const byNdc = {};
+
+  // 1. FDA NDC Directory (has exact active_ingredients[].strength & per-package description!)
+  try {
+    const dirField = isProductOnly ? 'product_ndc' : 'packaging.package_ndc';
+    const dirExpr = ndcCandidates10.map((c) => `${dirField}:"${c}"`).join(' OR ');
+    const recs = await queryOpenFda('ndc', dirExpr, opts);
+    for (const rec of recs) {
+      const activeStr = (rec.active_ingredients || [])
+        .map((a) => a.strength)
+        .filter(Boolean)
+        .join(' / ');
+      const pkgItems = isProductOnly
+        ? [{ package_ndc: rec.product_ndc, description: rec.packaging?.[0]?.description || '' }]
+        : (rec.packaging || []).filter((p) => ndcCandidates10.includes(p.package_ndc));
+
+      for (const pkg of pkgItems) {
+        byNdc[pkg.package_ndc] = {
+          genericName: rec.generic_name || null,
+          brandName: rec.brand_name || null,
+          labelerName: rec.labeler_name || null,
+          productNdc: rec.product_ndc || null,
+          dosageForm: rec.dosage_form || null,
+          route: rec.route || null,
+          strengthText: activeStr || null,
+          packagingDescription: pkg.description || null,
+          rawDirRecord: rec,
+        };
+      }
+    }
+  } catch {
+    // Non-fatal; fallback to RxNav below
+  }
+
+  // 2. If FDA NDC Directory missed (some active NDCs only appear in RxNav), enrich via RxNav + RxCUI!
+  if (!Object.keys(byNdc).length) {
+    const rxQueries = [...new Set([...(ndc11Candidates || []), ...ndcCandidates10])].slice(0, 3);
+    for (const rxId of rxQueries) {
+      try {
+        const rxList = await queryRxNavNdc(rxId, opts);
+        if (rxList.length) {
+          for (const rx of rxList) {
+            rx.conceptName = await queryRxNavConceptName(rx.rxcui, opts);
+            const key = rx.ndc10 || rxId;
+            byNdc[key] = {
+              genericName: rx.conceptName || null,
+              brandName: null,
+              labelerName: rx.labeler || null,
+              productNdc: rx.ndc9 || null,
+              dosageForm: null,
+              route: null,
+              strengthText: rx.conceptName || null,
+              packagingDescription: rx.packaging?.join(' · ') || null,
+              rxnavMeta: rx,
+            };
+          }
+          break;
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  return byNdc;
+}
+
 async function queryNativeDailyMed(ndc, opts) {
   const bridge = opts?.androidBridge || globalThis.AndroidBridge;
   if (!bridge || typeof bridge.fetchDailyMedByNdc !== 'function') return null;
@@ -94,9 +165,6 @@ async function queryNativeDailyMed(ndc, opts) {
   }
 }
 
-/**
- * Extracts unique 2-segment product NDCs (labeler-product) from 3-segment package NDC candidates.
- */
 function deriveProductNdcs(candidates10) {
   const out = new Set();
   for (const c of candidates10 || []) {
@@ -191,10 +259,10 @@ export async function resolveDrugQuery(rawInput, options = {}) {
     trace.push(`Búsqueda textual inteligente: "${input}"`);
   }
 
-  // Step 2: Check Curated Verified Home-Infusion Library first (matches exact package NDC, product NDC, or GTIN!)
-  const productCandidates = deriveProductNdcs(ndcCandidates10);
+  // Step 2: Check Curated Verified Home-Infusion Library first
+  // IMPORTANT: Match ONLY exact packageNdcs or verifiedGtins (NOT broad productNdc across different strengths!)
   const localMatches = searchLocalLibrary({
-    ndcCandidates: [...new Set([...ndcCandidates10, ...productCandidates])],
+    ndcCandidates: ndcCandidates10,
     gtin: barcode.gtin || null,
     text: searchMode === 'text' ? input : '',
   });
@@ -202,14 +270,12 @@ export async function resolveDrugQuery(rawInput, options = {}) {
   if (localMatches.length) {
     trace.push(`Biblioteca verificada local: ${localMatches.length} coincidencia(s)`);
     if (searchMode !== 'text' && localMatches.length === 1) {
-      const m = {
-        ...localMatches[0],
-        matchedNdc:
-          localMatches[0].packageNdcs.find((n) => ndcCandidates10.includes(n)) ||
-          ndcCandidates10[0] ||
-          localMatches[0].packageNdcs[0],
-      };
-      cacheOfflineMonograph(m);
+      const matchedNdc =
+        localMatches[0].packageNdcs.find((n) => ndcCandidates10.includes(n)) ||
+        ndcCandidates10[0] ||
+        localMatches[0].packageNdcs[0];
+      const specialized = specializeMonographForNdc(localMatches[0], matchedNdc);
+      cacheOfflineMonograph(specialized);
       return {
         ok: true,
         mode: searchMode,
@@ -217,7 +283,7 @@ export async function resolveDrugQuery(rawInput, options = {}) {
         barcode,
         gtinInfo,
         ndcInfo,
-        monographs: [m],
+        monographs: [specialized],
         ambiguousCandidates: [],
         offlineFallback: false,
         trace,
@@ -229,6 +295,7 @@ export async function resolveDrugQuery(rawInput, options = {}) {
   const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
   const liveMonographs = [];
   const resolvedNdcSet = new Set();
+  const productCandidates = deriveProductNdcs(ndcCandidates10);
 
   if (!isOffline) {
     if (searchMode === 'gtin' || searchMode === 'ndc') {
@@ -236,27 +303,38 @@ export async function resolveDrugQuery(rawInput, options = {}) {
       const fieldName = isProductOnly ? 'openfda.product_ndc' : 'openfda.package_ndc';
       const expr = ndcCandidates10.map((c) => `${fieldName}:"${c}"`).join(' OR ');
 
-      // 3A-1: openFDA Label by exact package_ndc
-      try {
-        const labels = await queryOpenFda('label', expr, options);
-        trace.push(`openFDA Label API (package): ${labels.length} resultado(s)`);
-        for (const rec of labels) {
-          const pkgNdcs = rec.openfda?.package_ndc || [];
-          const prodNdcs = rec.openfda?.product_ndc || [];
-          const hit = isProductOnly
-            ? prodNdcs.find((n) => ndcCandidates10.includes(n))
-            : pkgNdcs.find((n) => ndcCandidates10.includes(n));
-          if (hit) {
-            resolvedNdcSet.add(hit);
-            liveMonographs.push(buildMonographFromOpenFdaLabel(rec, { matchedNdc: hit }));
-          }
+      // Fetch exact per-NDC strength metadata (FDA NDC Directory / RxNav) IN PARALLEL with openFDA Label!
+      const [ndcDetailMap, initialLabels] = await Promise.all([
+        fetchExactNdcDetail(ndcCandidates10, ndc11Candidates, isProductOnly, options),
+        queryOpenFda('label', expr, options).catch((err) => {
+          apiErrors.push(`openFDA Label: ${err.message}`);
+          return [];
+        }),
+      ]);
+
+      trace.push(`FDA NDC/RxNav potencia exacta: ${Object.keys(ndcDetailMap).join(', ') || 'ninguna'}`);
+      trace.push(`openFDA Label API (package): ${initialLabels.length} resultado(s)`);
+
+      for (const rec of initialLabels) {
+        const pkgNdcs = rec.openfda?.package_ndc || [];
+        const prodNdcs = rec.openfda?.product_ndc || [];
+        const hit = isProductOnly
+          ? prodNdcs.find((n) => ndcCandidates10.includes(n))
+          : pkgNdcs.find((n) => ndcCandidates10.includes(n));
+        if (hit) {
+          resolvedNdcSet.add(hit);
+          const detail = ndcDetailMap[hit] || Object.values(ndcDetailMap)[0] || null;
+          liveMonographs.push(
+            buildMonographFromOpenFdaLabel(rec, {
+              matchedNdc: hit,
+              ndcDetail: detail,
+              rxnavMeta: detail?.rxnavMeta || null,
+            })
+          );
         }
-      } catch (err) {
-        apiErrors.push(`openFDA Label: ${err.message}`);
-        trace.push(`openFDA Label error: ${err.message}`);
       }
 
-      // 3A-2: openFDA Label by product_ndc (crucial for carton vs individual vial NDCs of the SAME manufacturer!)
+      // 3A-2: openFDA Label by product_ndc (uses exact ndcDetailMap strength!)
       if (!liveMonographs.length && !isProductOnly && productCandidates.length) {
         try {
           const prodExpr = productCandidates.map((p) => `openfda.product_ndc:"${p}"`).join(' OR ');
@@ -267,7 +345,14 @@ export async function resolveDrugQuery(rawInput, options = {}) {
             if (prodHit) {
               const matchedPkg = ndcCandidates10.find((c) => c.startsWith(`${prodHit}-`)) || prodHit;
               resolvedNdcSet.add(matchedPkg);
-              liveMonographs.push(buildMonographFromOpenFdaLabel(rec, { matchedNdc: matchedPkg }));
+              const detail = ndcDetailMap[matchedPkg] || Object.values(ndcDetailMap)[0] || null;
+              liveMonographs.push(
+                buildMonographFromOpenFdaLabel(rec, {
+                  matchedNdc: matchedPkg,
+                  ndcDetail: detail,
+                  rxnavMeta: detail?.rxnavMeta || null,
+                })
+              );
             }
           }
         } catch (err) {
@@ -275,101 +360,52 @@ export async function resolveDrugQuery(rawInput, options = {}) {
         }
       }
 
-      // 3B: NIH/NLM RxNav NDC Properties -> resolves 10d/11d NDC to canonical SPL set_id & ndc9!
-      if (!liveMonographs.length) {
-        const rxQueries = [...new Set([...ndc11Candidates, ...ndcCandidates10])].slice(0, 4);
-        for (const rxId of rxQueries) {
-          try {
-            const rxList = await queryRxNavNdc(rxId, options);
-            if (rxList.length) {
-              trace.push(`NIH RxNav (${rxId}): ${rxList.length} propiedad(es)`);
-              for (const rx of rxList) {
-                if (rx.ndc10) resolvedNdcSet.add(rx.ndc10);
-                // Try fetching full SPL from openFDA via set_id OR openfda.spl_set_id OR openfda.product_ndc!
-                let foundFullLabel = false;
-                const splQueries = [];
-                if (rx.splSetIdItem) {
-                  splQueries.push(`set_id:"${rx.splSetIdItem}" OR openfda.spl_set_id:"${rx.splSetIdItem}"`);
-                }
-                if (rx.ndc9) {
-                  splQueries.push(`openfda.product_ndc:"${rx.ndc9}"`);
-                }
-                for (const sq of splQueries) {
-                  try {
-                    const bySet = await queryOpenFda('label', sq, options);
-                    if (bySet.length) {
-                      trace.push(`openFDA Label resuelto vía RxNav (${sq}): encontrado`);
-                      liveMonographs.push(
-                        buildMonographFromOpenFdaLabel(bySet[0], { matchedNdc: rx.ndc10 || rxId, rxnavMeta: rx })
-                      );
-                      foundFullLabel = true;
-                      break;
-                    }
-                  } catch (e) {
-                    apiErrors.push(`openFDA RxNav-bridge: ${e.message}`);
-                  }
-                }
-                if (!foundFullLabel) {
-                  rx.conceptName = await queryRxNavConceptName(rx.rxcui, options);
-                  liveMonographs.push(
-                    buildMonographFromDirectory(
-                      {
-                        generic_name: rx.conceptName || rx.ndc10,
-                        labeler_name: rx.labeler,
-                        product_ndc: rx.ndc9,
-                        packaging: [{ package_ndc: rx.ndc10, description: rx.packaging.join(' · ') }],
-                      },
-                      rx.ndc10 || rxId,
-                      rx
-                    )
-                  );
-                }
+      // 3B: Upgrade from RxNav splSetIdItem / FDA NDC Directory if Label API still missed
+      if (!liveMonographs.length && Object.keys(ndcDetailMap).length) {
+        for (const [matchedNdc, detail] of Object.entries(ndcDetailMap)) {
+          resolvedNdcSet.add(matchedNdc);
+          let foundFullLabel = false;
+          const splQueries = [];
+          if (detail.rxnavMeta?.splSetIdItem) {
+            splQueries.push(`set_id:"${detail.rxnavMeta.splSetIdItem}" OR openfda.spl_set_id:"${detail.rxnavMeta.splSetIdItem}"`);
+          }
+          if (detail.productNdc) {
+            splQueries.push(`openfda.product_ndc:"${detail.productNdc}"`);
+          }
+          for (const sq of splQueries) {
+            try {
+              const bySet = await queryOpenFda('label', sq, options);
+              if (bySet.length) {
+                liveMonographs.push(
+                  buildMonographFromOpenFdaLabel(bySet[0], {
+                    matchedNdc,
+                    ndcDetail: detail,
+                    rxnavMeta: detail.rxnavMeta || null,
+                  })
+                );
+                foundFullLabel = true;
+                break;
               }
-              break;
+            } catch (e) {
+              apiErrors.push(`openFDA bridge: ${e.message}`);
             }
-          } catch (err) {
-            apiErrors.push(`NIH RxNav: ${err.message}`);
+          }
+          if (!foundFullLabel) {
+            const dirRecord = detail.rawDirRecord || {
+              generic_name: detail.genericName || matchedNdc,
+              brand_name: detail.brandName,
+              labeler_name: detail.labelerName,
+              product_ndc: detail.productNdc,
+              dosage_form: detail.dosageForm,
+              route: detail.route,
+              packaging: [{ package_ndc: matchedNdc, description: detail.packagingDescription || '' }],
+            };
+            liveMonographs.push(buildMonographFromDirectory(dirRecord, matchedNdc, detail.rxnavMeta || null));
           }
         }
       }
 
-      // 3C: openFDA NDC Directory -> upgrade to full SPL via product_ndc if available!
-      if (!liveMonographs.length && ndcCandidates10.length) {
-        try {
-          const dirField = isProductOnly ? 'product_ndc' : 'packaging.package_ndc';
-          const dirExpr = ndcCandidates10.map((c) => `${dirField}:"${c}"`).join(' OR ');
-          const dirRecs = await queryOpenFda('ndc', dirExpr, options);
-          trace.push(`openFDA NDC Directory: ${dirRecs.length} resultado(s)`);
-          for (const rec of dirRecs) {
-            const matched = isProductOnly
-              ? rec.product_ndc
-              : (rec.packaging || []).find((p) => ndcCandidates10.includes(p.package_ndc))?.package_ndc;
-            if (matched) {
-              resolvedNdcSet.add(matched);
-              // Upgrade directory record to full SPL using exact product_ndc!
-              let upgraded = false;
-              if (rec.product_ndc) {
-                try {
-                  const spls = await queryOpenFda('label', `openfda.product_ndc:"${rec.product_ndc}"`, options);
-                  if (spls.length) {
-                    liveMonographs.push(buildMonographFromOpenFdaLabel(spls[0], { matchedNdc: matched }));
-                    upgraded = true;
-                  }
-                } catch {
-                  // fall back to directory
-                }
-              }
-              if (!upgraded) {
-                liveMonographs.push(buildMonographFromDirectory(rec, matched));
-              }
-            }
-          }
-        } catch (err) {
-          apiErrors.push(`openFDA NDC Directory: ${err.message}`);
-        }
-      }
-
-      // 3D: Native Android DailyMed Bridge fallback
+      // 3C: Native Android DailyMed Bridge fallback
       if (!liveMonographs.length && ndcCandidates10.length) {
         const nativeRes = await queryNativeDailyMed(ndcCandidates10[0], options);
         if (nativeRes?.setid) {
@@ -424,12 +460,12 @@ export async function resolveDrugQuery(rawInput, options = {}) {
     trace.push('Sin conexión a internet — operando en modo offline');
   }
 
-  const seenSetIds = new Set(localMatches.map((m) => m.source?.setId).filter(Boolean));
+  const seenIds = new Set(localMatches.map((m) => m.id));
   const merged = [...localMatches];
   for (const lm of liveMonographs) {
-    if (lm.source?.setId && seenSetIds.has(lm.source.setId)) continue;
+    if (seenIds.has(lm.id)) continue;
     merged.push(lm);
-    if (lm.source?.setId) seenSetIds.add(lm.source.setId);
+    seenIds.add(lm.id);
     cacheOfflineMonograph(lm);
   }
 

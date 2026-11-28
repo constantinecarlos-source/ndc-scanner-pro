@@ -1,8 +1,10 @@
 /**
  * @module data/label-extractor
  * Converts raw FDA openFDA SPL JSON (INCLUDING HTML `*_table` sections!) & NDC Directory records
- * into the unified NDC Scanner Pro monograph structure while preserving EVERY number, unit,
- * temperature, concentration, and time verbatim from the official source.
+ * into the unified NDC Scanner Pro monograph structure while:
+ *  - Preserving EVERY number, unit, temperature, concentration, and time verbatim
+ *  - Resolving the EXACT vial strength for the specific scanned NDC (e.g. 500 mg vs 1 g vs 2 g)
+ *  - Filtering & highlighting ONLY the matching vial strength row in official SPL tables!
  */
 
 import { isLikelyRepackager } from '../core/ndc-normalizer.js';
@@ -34,8 +36,107 @@ const KNOWN_DILUENTS = [
 ];
 
 /**
- * Decodes HTML numeric and named entities commonly used in FDA SPL XML tables.
+ * Parses an exact vial strength string from FDA NDC Directory or RxNorm concept name.
+ * Examples:
+ *  - "500 mg/1" -> { value: 500, unit: 'mg', mg: 500, display: '500 mg' }
+ *  - "1 g/20mL" -> { value: 1, unit: 'g', mg: 1000, display: '1 g (1,000 mg)' }
+ *  - "2 g/1" -> { value: 2, unit: 'g', mg: 2000, display: '2 g (2,000 mg)' }
+ *  - "vancomycin 1000 MG Injection" -> { value: 1, unit: 'g', mg: 1000, display: '1 g (1,000 mg)' }
+ *  - "50 mg/mL" -> { value: 50, unit: 'mg', mg: 50, perMl: true, display: '50 mg/mL' }
+ * @param {string} rawStrength
+ * @returns {object|null}
  */
+export function parseStrengthSpec(rawStrength) {
+  const s = String(rawStrength || '').trim();
+  if (!s) return null;
+
+  // Match concentration like "50 mg/mL" or "40 mg/1mL"
+  const concMatch = s.match(/(\d+(?:\.\d+)?)\s*(mg|g|gm|mcg|ug|units?)\s*\/\s*(?:1\s*)?mL\b/i);
+  if (concMatch) {
+    const val = Number(concMatch[1]);
+    const unit = normalizeStrengthUnit(concMatch[2]);
+    return {
+      raw: s,
+      value: val,
+      unit,
+      mg: toMg(val, unit),
+      perMl: true,
+      display: `${val} ${unit}/mL`,
+    };
+  }
+
+  // Match total vial strength like "1 g/20mL", "500 mg/1", "1000 MG", "3.375 g"
+  const totalMatch = s.match(/(\d+(?:,\d{3})*(?:\.\d+)?)\s*(mg|g|gm|gram|grams|mcg|ug|units?)\b/i);
+  if (totalMatch) {
+    const val = Number(totalMatch[1].replace(/,/g, ''));
+    const unit = normalizeStrengthUnit(totalMatch[2]);
+    const mg = toMg(val, unit);
+    // Normalize 1000 mg -> display "1 g (1,000 mg)" for crystal clarity
+    let display = `${val} ${unit}`;
+    if (unit === 'g' && mg !== null) {
+      display = `${val} g (${mg.toLocaleString('en-US')} mg)`;
+    } else if (unit === 'mg' && val >= 1000 && val % 250 === 0) {
+      display = `${val / 1000} g (${val.toLocaleString('en-US')} mg)`;
+    }
+    return {
+      raw: s,
+      value: val,
+      unit,
+      mg,
+      perMl: false,
+      display,
+    };
+  }
+
+  return null;
+}
+
+function normalizeStrengthUnit(u) {
+  const low = String(u || '').toLowerCase();
+  if (low === 'g' || low === 'gm' || low === 'gram' || low === 'grams') return 'g';
+  if (low === 'mg') return 'mg';
+  if (low === 'mcg' || low === 'ug') return 'mcg';
+  if (low.startsWith('unit')) return 'units';
+  return low;
+}
+
+function toMg(val, unit) {
+  if (!Number.isFinite(val)) return null;
+  if (unit === 'mg') return val;
+  if (unit === 'g') return Number((val * 1000).toPrecision(10));
+  if (unit === 'mcg') return Number((val / 1000).toPrecision(10));
+  return null;
+}
+
+/**
+ * Checks whether a table cell or sentence refers to the exact scanned vial strength
+ * (handles "1 g" === "1 gram" === "1,000 mg" === "1000 mg", and prevents "500 mg" from matching "2500 mg"!).
+ * @param {string} text
+ * @param {object} spec Output of parseStrengthSpec
+ * @returns {boolean}
+ */
+export function textMatchesStrength(text, spec) {
+  if (!text || !spec || spec.mg === null) return false;
+  const s = String(text);
+
+  // Extract every mass token in the text and compare numerically in mg
+  const regex = /\b(\d+(?:,\d{3})*(?:\.\d+)?)\s*(mg|g|gm|gram|grams|mcg)\b/gi;
+  let m;
+  while ((m = regex.exec(s)) !== null) {
+    // Skip concentration denominators like "100 mg/mL" when matching vial dosage size
+    const after = s.slice(m.index + m[0].length, m.index + m[0].length + 4);
+    if (/^\s*\/\s*mL/i.test(after)) continue;
+
+    const val = Number(m[1].replace(/,/g, ''));
+    const unit = normalizeStrengthUnit(m[2]);
+    const mg = toMg(val, unit);
+    if (mg !== null && Math.abs(mg - spec.mg) < 0.001) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function decodeHtmlEntities(str) {
   return String(str || '')
     .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
@@ -67,9 +168,6 @@ function decodeHtmlEntities(str) {
 
 /**
  * Safely parses an FDA SPL HTML `<table>` string into structured rows of plain text cells.
- * Never executes or injects HTML — outputs pure text arrays.
- * @param {string} htmlTable
- * @returns {{ rows: string[][], plainText: string, category: 'reconstitution'|'stability'|'dilution'|'other' }}
  */
 export function parseSplHtmlTable(htmlTable) {
   const rowMatches = [...String(htmlTable || '').matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)];
@@ -98,12 +196,88 @@ export function parseSplHtmlTable(htmlTable) {
     category = 'dilution';
   }
 
-  return { rows, plainText, category };
+  // Flag whether table is IM-only (e.g. Ceftriaxone IM 250/350 mg/mL table) vs IV
+  const isImOnly = /intramuscular|\bIM\b|250 mg\/mL.*350 mg\/mL/i.test(plainText) && !/intravenous|\bIV\b/i.test(plainText);
+
+  return { rows, plainText, category, isImOnly, matchedRowIndices: [] };
 }
 
 /**
- * Formats FDA YYYYMMDD effective_time into YYYY-MM-DD.
+ * Matches the exact scanned vial strength row(s) inside official SPL reconstitution tables!
+ * Prefers IV tables/rows over IM-only tables/rows.
+ * @param {Array<object>} reconTables
+ * @param {object|null} strengthSpec
+ * @returns {{ matchedRowText: string|null, diluentVol: string|null, resultingConc: string|null, resultingVol: string|null, preferredTableIndex: number }}
  */
+export function extractMatchedStrengthFromReconTables(reconTables, strengthSpec) {
+  if (!Array.isArray(reconTables) || !reconTables.length || !strengthSpec) {
+    return { matchedRowText: null, diluentVol: null, resultingConc: null, resultingVol: null, preferredTableIndex: -1 };
+  }
+
+  // Sort candidate tables so IV tables come before IM-only tables
+  const ordered = reconTables
+    .map((tbl, idx) => ({ tbl, idx }))
+    .sort((a, b) => Number(a.tbl.isImOnly) - Number(b.tbl.isImOnly));
+
+  let best = null;
+
+  for (const { tbl, idx } of ordered) {
+    const headerRow = tbl.rows[0] || [];
+    const headerJoined = headerRow.map((h) => h.toLowerCase());
+    const matchedIndices = [];
+
+    for (let r = 1; r < tbl.rows.length; r++) {
+      const cells = tbl.rows[r];
+      const firstCell = cells[0] || '';
+      if (textMatchesStrength(firstCell, strengthSpec)) {
+        matchedIndices.push(r);
+      }
+    }
+    tbl.matchedRowIndices = matchedIndices;
+
+    if (matchedIndices.length && !best) {
+      // If both "(IV)" and "(IM)" rows match (e.g. Cefepime 1 g (IV) vs 1 g (IM)), pick the IV row!
+      const chosenRowIdx =
+        matchedIndices.find((ri) => /\bIV\b|intravenous/i.test(tbl.rows[ri][0] || '')) ??
+        matchedIndices.find((ri) => !/\bIM\b|intramuscular/i.test(tbl.rows[ri][0] || '')) ??
+        matchedIndices[0];
+
+      const row = tbl.rows[chosenRowIdx];
+      // Map columns cleanly using header names when aligned
+      let diluentVol = null;
+      let resultingConc = null;
+      let resultingVol = null;
+
+      for (let c = 1; c < row.length; c++) {
+        const hdr = headerJoined[c] || '';
+        const val = row[c];
+        if (!diluentVol && /diluent|added|add/i.test(hdr)) {
+          diluentVol = /^\d+(?:\.\d+)?$/.test(val) ? `${val} mL` : val;
+        } else if (!resultingConc && /conc|mg\/mL/i.test(hdr)) {
+          resultingConc = /^\d+(?:\.\d+)?$/.test(val) ? `${val} mg/mL` : val;
+        } else if (!resultingVol && /available|withdrawable|final.*vol|result.*vol|volume/i.test(hdr)) {
+          resultingVol = /^\d+(?:\.\d+)?$/.test(val) ? `${val} mL` : val;
+        }
+      }
+
+      // Fallback for simple 2-column tables (Vial Size | Amount of Diluent to be Added)
+      if (!diluentVol && row.length >= 2) {
+        diluentVol = /^\d+(?:\.\d+)?$/.test(row[1]) ? `${row[1]} mL` : row[1];
+      }
+
+      best = {
+        matchedRowText: `${row[0]} → ${row.slice(1).join(' · ')}`,
+        diluentVol,
+        resultingConc,
+        resultingVol,
+        preferredTableIndex: idx,
+      };
+    }
+  }
+
+  return best || { matchedRowText: null, diluentVol: null, resultingConc: null, resultingVol: null, preferredTableIndex: -1 };
+}
+
 export function formatFdaDate(effectiveTime) {
   const s = String(effectiveTime || '').trim();
   if (/^\d{8}$/.test(s)) {
@@ -112,9 +286,6 @@ export function formatFdaDate(effectiveTime) {
   return s || 'Fecha no indicada en SPL';
 }
 
-/**
- * Splits SPL sections into verbatim sentences without altering any numeric values or units.
- */
 function extractVerbatimSentences(record, fieldNames) {
   const sentences = [];
   for (const field of fieldNames) {
@@ -133,9 +304,6 @@ function extractVerbatimSentences(record, fieldNames) {
   return sentences;
 }
 
-/**
- * Extracts and categorizes relevant operational tables from an openFDA SPL record.
- */
 function extractOperationalTables(record) {
   const tableFields = [
     'dosage_and_administration_table',
@@ -157,12 +325,11 @@ function extractOperationalTables(record) {
       else if (parsed.category === 'dilution') tables.dilution.push(parsed);
     }
   }
+  // Put IV reconstitution tables first, IM-only tables second
+  tables.reconstitution.sort((a, b) => Number(a.isImOnly) - Number(b.isImOnly));
   return tables;
 }
 
-/**
- * Detects Single-Dose vs Multiple-Dose vs Pharmacy Bulk Package vs Premix from SPL text.
- */
 function detectVialType(fullText) {
   if (/pharmacy bulk package/i.test(fullText)) {
     return { code: 'PBP', label: 'Pharmacy Bulk Package (Uso exclusivo en cabina ISO 5)' };
@@ -184,9 +351,6 @@ function detectVialType(fullText) {
   return { code: 'UNKNOWN', label: 'Dato no confirmado. Consultar etiqueta oficial o farmacéutico.' };
 }
 
-/**
- * Detects documented preservative info verbatim.
- */
 function detectPreservatives(fullText) {
   if (/preservative[- ]free|contains no preservative|no preservative/i.test(fullText)) {
     return 'Documentado en SPL: libre de preservativos (confirmar presentación exacta del vial).';
@@ -202,33 +366,35 @@ function detectPreservatives(fullText) {
   return null;
 }
 
-/**
- * Finds known diluents explicitly named inside a given text snippet.
- */
 function extractNamedDiluents(text) {
   return KNOWN_DILUENTS.filter((d) => d.re.test(text)).map((d) => d.label);
 }
 
 /**
  * Builds a unified monograph object from an official openFDA Drug Label record.
- * Parses BOTH narrative SPL sections AND HTML preparation/reconstitution/stability tables!
- * @param {object} record Raw openFDA label result
- * @param {{ matchedNdc?: string|null, rxnavMeta?: object|null }} [context]
- * @returns {object}
+ * When `context.ndcDetail` or `context.rxnavMeta` provides the exact scanned NDC's vial strength,
+ * specializes the card & filters/highlights the exact matching row in official SPL tables!
  */
 export function buildMonographFromOpenFdaLabel(record, context = {}) {
   const of = record.openfda || {};
-  const genericName = (of.generic_name || [context.rxnavMeta?.conceptName || 'Medicamento sin nombre genérico'])[0];
-  const brandName = (of.brand_name || [genericName])[0];
-  const manufacturer = (of.manufacturer_name || [context.rxnavMeta?.labeler || 'Fabricante no indicado en openFDA'])[0];
+  const ndcDetail = context.ndcDetail || null;
+  const rxnavMeta = context.rxnavMeta || null;
+
+  const genericName = (of.generic_name || [ndcDetail?.genericName || rxnavMeta?.conceptName || 'Medicamento sin nombre genérico'])[0];
+  const brandName = (of.brand_name || [ndcDetail?.brandName || genericName])[0];
+  const manufacturer = (of.manufacturer_name || [ndcDetail?.labelerName || rxnavMeta?.labeler || 'Fabricante no indicado en openFDA'])[0];
   const packageNdcs = of.package_ndc || (context.matchedNdc ? [context.matchedNdc] : []);
-  const productNdc = (of.product_ndc || [])[0] || (context.rxnavMeta?.ndc9 || null);
-  const route = (of.route || ['Vía no indicada']).join(', ');
-  const setId = record.set_id || of.spl_set_id?.[0] || context.rxnavMeta?.splSetIdItem || null;
+  const productNdc = (of.product_ndc || [])[0] || ndcDetail?.productNdc || rxnavMeta?.ndc9 || null;
+  const route = (of.route || ndcDetail?.route || ['Vía no indicada']).join(', ');
+  const setId = record.set_id || of.spl_set_id?.[0] || rxnavMeta?.splSetIdItem || null;
   const revisionDate = formatFdaDate(record.effective_time);
   const dailyMedUrl = setId
     ? `https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=${encodeURIComponent(setId)}`
     : `https://dailymed.nlm.nih.gov/dailymed/search.cfm?query=${encodeURIComponent(context.matchedNdc || genericName)}`;
+
+  // Determine exact scanned vial strength from FDA NDC Directory or RxNorm!
+  const rawSpecificStrength = ndcDetail?.strengthText || rxnavMeta?.conceptName || null;
+  const strengthSpec = parseStrengthSpec(rawSpecificStrength);
 
   const operationalFields = [
     'dosage_and_administration',
@@ -247,27 +413,38 @@ export function buildMonographFromOpenFdaLabel(record, context = {}) {
   const allSentences = extractVerbatimSentences(record, operationalFields);
   const splTables = extractOperationalTables(record);
   const fullText = allSentences.map((s) => s.text).join(' ');
-  const vialInfo = detectVialType(fullText);
+
+  // Prefer exact package description for vial type detection (e.g. "SINGLE-USE" vs "MULTIPLE-DOSE")!
+  const specificPkgDesc = ndcDetail?.packagingDescription || rxnavMeta?.packaging?.join(' · ') || '';
+  const vialInfo = specificPkgDesc ? detectVialType(specificPkgDesc) : detectVialType(fullText);
+  const finalVialInfo = vialInfo.code === 'UNKNOWN' ? detectVialType(fullText) : vialInfo;
   const preservative = detectPreservatives(fullText);
 
-  const pickHits = (regex, limit = 4, scope = allSentences) =>
-    scope
+  const pickHits = (regex, limit = 4, scope = allSentences) => {
+    const hits = scope
       .filter((s) => regex.test(s.text))
       .map((s) => s.text)
-      .filter((v, idx, arr) => arr.indexOf(v) === idx)
-      .slice(0, limit);
+      .filter((v, idx, arr) => arr.indexOf(v) === idx);
+    // If we know the exact scanned vial strength, bubble matching sentences to the very top!
+    if (strengthSpec) {
+      hits.sort((a, b) => Number(textMatchesStrength(b, strengthSpec)) - Number(textMatchesStrength(a, strengthSpec)));
+    }
+    return hits.slice(0, limit);
+  };
 
   const prepScope = allSentences.filter((s) =>
     ['dosage_and_administration', 'preparation_and_administration', 'instructions_for_use', 'dosage_forms_and_strengths', 'how_supplied', 'storage_and_handling'].includes(s.field)
   );
 
-  // Reconstitution extraction (narrative + tables!)
+  // Match exact strength row inside SPL reconstitution tables!
+  const matchedReconRow = extractMatchedStrengthFromReconTables(splTables.reconstitution, strengthSpec);
+
   const reconHits = pickHits(SECTION_PATTERNS.reconstitution, 6, prepScope);
   const reconTextBlock = reconHits.join(' ') + '\n' + splTables.reconstitution.map((t) => t.plainText).join('\n');
   const isReadyLiquid =
     !splTables.reconstitution.length &&
-    !/reconstitut|powder|lyophilized|cake/i.test((record.dosage_forms_and_strengths?.[0] || '') + ' ' + (record.how_supplied?.[0] || '')) &&
-    /solution|injection|premix|ready[- ]to[- ]use|mg\/mL/i.test((record.dosage_forms_and_strengths?.[0] || '') + ' ' + (record.how_supplied?.[0] || ''));
+    !/reconstitut|powder|lyophilized|cake/i.test((ndcDetail?.dosageForm || '') + ' ' + (record.dosage_forms_and_strengths?.[0] || '') + ' ' + specificPkgDesc) &&
+    /solution|premix|ready[- ]to[- ]use/i.test((ndcDetail?.dosageForm || '') + ' ' + (record.dosage_forms_and_strengths?.[0] || ''));
 
   const reconDiluentsFound = extractNamedDiluents(reconTextBlock);
   const reconVolHits = pickHits(SECTION_PATTERNS.reconstitutionVolume, 3, prepScope);
@@ -302,28 +479,58 @@ export function buildMonographFromOpenFdaLabel(record, context = {}) {
     }
   }
 
+  // Build calculator preset automatically if exact vial strength & matched table numbers were extracted!
+  let calcPreset = null;
+  if (strengthSpec && !strengthSpec.perMl && strengthSpec.mg) {
+    const dilNum = matchedReconRow.diluentVol ? parseFloat(matchedReconRow.diluentVol) : null;
+    const concNum = matchedReconRow.resultingConc ? parseFloat(matchedReconRow.resultingConc) : null;
+    calcPreset = {
+      doseValue: strengthSpec.mg,
+      doseUnit: 'mg',
+      vialStrengthValue: strengthSpec.mg,
+      vialStrengthUnit: 'mg',
+      reconstitutedConcValue: Number.isFinite(concNum) ? concNum : '',
+      reconstitutedConcUnit: 'mg',
+      reconDiluentPerVialMl: Number.isFinite(dilNum) ? dilNum : 0,
+      nominalBagVolumeMl: 100,
+      infusionTimeMinutes: 30,
+      vialType: finalVialInfo.code === 'UNKNOWN' ? 'SDV' : finalVialInfo.code,
+      reconstitutionDiluent: reconDiluentsFound[0] || '',
+      dilutionSolution: 'NSS 0.9%',
+    };
+  }
+
   return {
-    id: `fda_${setId || record.id || Date.now()}`,
+    id: `fda_${setId || record.id || Date.now()}_${context.matchedNdc || 'any'}`,
     genericName,
     brandName,
-    category: 'Consulta en vivo FDA SPL',
+    category: strengthSpec ? `Vial Identificado: ${strengthSpec.display}` : 'Consulta en vivo FDA SPL',
     manufacturer,
     isRepackager: isLikelyRepackager(manufacturer),
     productNdc,
     packageNdcs,
     matchedNdc: context.matchedNdc || packageNdcs[0] || null,
+    exactVialStrength: strengthSpec ? strengthSpec.display : null,
+    exactStrengthSpec: strengthSpec,
     presentation:
-      context.rxnavMeta?.packaging?.join(' · ') ||
+      specificPkgDesc ||
       (decodeHtmlEntities(record.dosage_forms_and_strengths?.[0] || '').slice(0, 240) || 'Confirmar presentación exacta en el vial'),
-    strength: decodeHtmlEntities(record.dosage_forms_and_strengths?.[0] || '').slice(0, 240) || 'Confirmar potencia impresa en el vial',
-    concentration: reconConcHits[0] || 'Confirmar concentración exacta en la etiqueta oficial SPL',
-    dosageForm: (of.dosage_form || ['Consultar SPL'])[0],
+    strength: strengthSpec
+      ? `${strengthSpec.display} / vial (confirmado por NDC ${context.matchedNdc || productNdc})`
+      : decodeHtmlEntities(record.dosage_forms_and_strengths?.[0] || '').slice(0, 240) || 'Confirmar potencia impresa en el vial',
+    concentration:
+      matchedReconRow.resultingConc ||
+      reconConcHits[0] ||
+      'Confirmar concentración exacta en la etiqueta oficial SPL',
+    dosageForm: ndcDetail?.dosageForm || (of.dosage_form || ['Consultar SPL'])[0],
     route,
-    vialType: vialInfo.code,
-    vialTypeLabel: vialInfo.label,
+    vialType: finalVialInfo.code,
+    vialTypeLabel: finalVialInfo.label,
     preservative,
     source: {
-      name: 'openFDA / DailyMed Official SPL (Extracto automático verbatim)',
+      name: strengthSpec
+        ? 'FDA NDC Directory / RxNav + Official SPL (Filtrado por potencia exacta del vial)'
+        : 'openFDA / DailyMed Official SPL (Extracto automático verbatim)',
       setId,
       revisionDate,
       url: dailyMedUrl,
@@ -335,26 +542,34 @@ export function buildMonographFromOpenFdaLabel(record, context = {}) {
         : reconDiluentsFound.length
           ? reconDiluentsFound.join(' · ')
           : reconHits[0] || null,
-      volumeMl: null,
+      volumeMl: matchedReconRow.diluentVol ? parseFloat(matchedReconRow.diluentVol) || null : null,
       volumeText: isReadyLiquid
         ? 'No aplica reconstitución de polvo (confirmar etiqueta del vial)'
-        : reconVolHits.length
-          ? reconVolHits.join(' | ')
-          : tableReconSummary || (reconHits.length ? reconHits.slice(0, 2).join(' | ') : null),
-      resultingConcentration: reconConcHits.length
-        ? reconConcHits.join(' | ')
-        : splTables.reconstitution.length
-          ? 'Ver tabla oficial de reconstitución SPL abajo ↓'
-          : null,
-      resultingVolume: reconResVolHits.length
-        ? reconResVolHits.join(' | ')
-        : splTables.reconstitution.length
-          ? 'Ver tabla oficial de reconstitución SPL abajo ↓'
-          : null,
+        : matchedReconRow.diluentVol
+          ? `${matchedReconRow.diluentVol} (específico para vial de ${strengthSpec.display} según tabla oficial SPL)`
+          : reconVolHits.length
+            ? reconVolHits.join(' | ')
+            : tableReconSummary || (reconHits.length ? reconHits.slice(0, 2).join(' | ') : null),
+      resultingConcentration: matchedReconRow.resultingConc
+        ? `${matchedReconRow.resultingConc} (para vial de ${strengthSpec.display})`
+        : reconConcHits.length
+          ? reconConcHits.join(' | ')
+          : splTables.reconstitution.length
+            ? 'Ver fila resaltada en la tabla oficial SPL abajo ↓'
+            : null,
+      resultingVolume: matchedReconRow.resultingVol
+        ? `${matchedReconRow.resultingVol} (volumen disponible para vial de ${strengthSpec.display})`
+        : reconResVolHits.length
+          ? reconResVolHits.join(' | ')
+          : splTables.reconstitution.length
+            ? 'Ver fila resaltada en la tabla oficial SPL abajo ↓'
+            : null,
       powderDisplacement: dispHits.length ? dispHits.join(' | ') : null,
-      specialInstructions: reconHits.length || splTables.reconstitution.length
-        ? 'Extractos verbatim del SPL oficial del fabricante (en inglés). Confirma la potencia exacta de tu vial en la tabla o insert completo.'
-        : null,
+      specialInstructions: matchedReconRow.matchedRowText
+        ? `Fila exacta de tu vial (${strengthSpec.display}): ${matchedReconRow.matchedRowText}. Verifica siempre contra el vial físico.`
+        : reconHits.length || splTables.reconstitution.length
+          ? 'Extractos verbatim del SPL oficial del fabricante (en inglés). Confirma la potencia exacta de tu vial.'
+          : null,
     },
     dilution: {
       compatibleSolutions: compatSolutionsFound.length ? compatSolutionsFound : dilHits.slice(0, 3),
@@ -362,7 +577,7 @@ export function buildMonographFromOpenFdaLabel(record, context = {}) {
       recommendedVolume: dilVolHits.length ? dilVolHits.join(' | ') : dilHits[0] || null,
       alternativeVolumes: [],
       restrictions: alertHits.find((s) => /incompatib|do not mix|calcium|dextrose|precipitat/i.test(s)) || null,
-      piggybackHabitual: null, // NEVER invent habitual piggyback from raw SPL!
+      piggybackHabitual: null,
     },
     administration: {
       route,
@@ -384,11 +599,13 @@ export function buildMonographFromOpenFdaLabel(record, context = {}) {
     splTables,
     alerts: [
       ...alertHits,
-      'Extracto automático verbatim del SPL oficial en openFDA: puede cubrir varias potencias del mismo fabricante. Confirma contra el insert completo en DailyMed antes de preparar.',
+      strengthSpec
+        ? `Potencia específica (${strengthSpec.display}) identificada mediante el NDC exacto (${context.matchedNdc || productNdc}). Confirma la potencia impresa en el vial antes de preparar.`
+        : 'Extracto automático verbatim del SPL oficial en openFDA: puede cubrir varias potencias del mismo fabricante. Confirma contra el insert completo en DailyMed antes de preparar.',
     ],
     compatibility: { diluent: {}, ysite: {}, admixture: {} },
     rawSections,
-    calcPreset: null,
+    calcPreset,
   };
 }
 
@@ -410,19 +627,22 @@ export function buildMonographFromDirectory(dirRecord, matchedNdc, rxnavMeta = n
   const activeStr = (dirRecord.active_ingredients || [])
     .map((a) => `${a.name} ${a.strength}`)
     .join(' + ');
+  const strengthSpec = parseStrengthSpec(activeStr || rxnavMeta?.conceptName);
 
   return {
     id: `ndcdir_${matchedNdc || dirRecord.product_ndc || Date.now()}`,
     genericName,
     brandName,
-    category: 'Directorio Oficial NDC de la FDA',
+    category: strengthSpec ? `Vial Identificado: ${strengthSpec.display}` : 'Directorio Oficial NDC de la FDA',
     manufacturer,
     isRepackager: isLikelyRepackager(manufacturer),
     productNdc: dirRecord.product_ndc || rxnavMeta?.ndc9 || null,
     packageNdcs: pkgList.length ? pkgList : matchedNdc ? [matchedNdc] : [],
     matchedNdc: matchedNdc || pkgList[0] || null,
+    exactVialStrength: strengthSpec ? strengthSpec.display : null,
+    exactStrengthSpec: strengthSpec,
     presentation: matchedPkgObj?.description || rxnavMeta?.packaging?.join(' · ') || dirRecord.dosage_form || 'Consultar empaque',
-    strength: activeStr || rxnavMeta?.conceptName || 'Confirmar en etiqueta del vial',
+    strength: strengthSpec ? `${strengthSpec.display} / vial` : activeStr || rxnavMeta?.conceptName || 'Confirmar en etiqueta del vial',
     concentration: activeStr || 'Dato no confirmado. Consultar etiqueta oficial o farmacéutico.',
     dosageForm: dirRecord.dosage_form || 'No indicado',
     route: (dirRecord.route || ['No indicada']).join(', '),
