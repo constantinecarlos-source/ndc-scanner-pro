@@ -17,6 +17,7 @@ import { lookupNioshStatus } from '../core/usp-bud.js';
 import { PIGGYBACK_SIZES_ML, EVIDENCE_TIERS, matchInternalProtocols, createInternalProtocol } from '../core/piggyback.js';
 import { COMPATIBILITY_MODES, STANDARD_SOLUTIONS, checkCompatibility } from '../core/compatibility.js';
 import { isFavorite, toggleFavorite, getInternalProtocols, saveInternalProtocol, saveErrorReport } from '../data/storage.js';
+import { DRUG_LIBRARY } from '../data/drug-library.js';
 import { renderGs1Breakdown } from './views-scanner.js';
 
 export function renderMonographView(ctx, monograph, scanContext = null) {
@@ -192,8 +193,43 @@ export function renderMonographView(ctx, monograph, scanContext = null) {
     )
   );
 
+  // Same-generic reference banner ONLY when openFDA returned DIRECTORY_ONLY (no SPL text)
+  if (monograph.source?.verificationStatus === 'DIRECTORY_ONLY') {
+    const firstWord = String(monograph.genericName || '').toLowerCase().split(/\s+/)[0];
+    const sameGenericRefs =
+      firstWord.length >= 4
+        ? DRUG_LIBRARY.filter((d) => d.genericName.toLowerCase().includes(firstWord))
+        : [];
+    if (sameGenericRefs.length) {
+      wrap.append(
+        h(
+          'section',
+          { className: 'card card-compact', style: 'border-color:var(--warn-border)' },
+          h('span', { className: 'section-label' }, 'Referencia de Otro Fabricante (Confirmar contra DailyMed)'),
+          h(
+            'p',
+            { className: 'text-muted', style: 'font-size:0.85rem;margin-bottom:10px' },
+            `openFDA no indexó el texto completo del insert para este NDC específico (${primaryNdc}). Puedes abrir el enlace oficial de DailyMed arriba o consultar como referencia orientativa otra presentación verificada del mismo genérico (NO aplicar automáticamente sin confirmar el vial):`
+          ),
+          h(
+            'div',
+            { className: 'chip-group' },
+            ...sameGenericRefs.map((ref) =>
+              h(
+                'button',
+                { className: 'btn btn-secondary btn-sm', onClick: () => ctx.openMonograph(ref, scanContext) },
+                `Ver ref: ${ref.genericName} (${ref.manufacturer}) →`
+              )
+            )
+          )
+        )
+      );
+    }
+  }
+
   // 2. RECONSTITUCIÓN CARD
   const recon = monograph.reconstitution || {};
+  const reconTables = monograph.splTables?.reconstitution || [];
   wrap.append(
     h(
       'section',
@@ -209,8 +245,9 @@ export function renderMonographView(ctx, monograph, scanContext = null) {
         kv('Volumen Resultante', recon.resultingVolume),
         kv('Desplazamiento del Polvo', recon.powderDisplacement)
       ),
+      ...reconTables.map((tbl, idx) => renderSplTableBlock(`Tabla Oficial SPL de Reconstitución${reconTables.length > 1 ? ` #${idx + 1}` : ''}`, tbl)),
       recon.specialInstructions
-        ? h('div', { className: 'alert-box alert-protocol', style: 'margin-bottom:0' }, h('strong', {}, 'Instrucciones especiales: '), recon.specialInstructions)
+        ? h('div', { className: 'alert-box alert-protocol', style: 'margin-bottom:0;margin-top:10px' }, h('strong', {}, 'Instrucciones especiales: '), recon.specialInstructions)
         : null
     )
   );
@@ -219,6 +256,7 @@ export function renderMonographView(ctx, monograph, scanContext = null) {
   const dil = monograph.dilution || {};
   const pb = dil.piggybackHabitual;
   const pbSection = buildPiggybackBlock(ctx, monograph, pb, protoMatch);
+  const dilTables = monograph.splTables?.dilution || [];
 
   wrap.append(
     h(
@@ -235,6 +273,7 @@ export function renderMonographView(ctx, monograph, scanContext = null) {
         kv('Volumen Recomendado (Etiqueta)', dil.recommendedVolume),
         kv('Volúmenes Alternativos', dil.alternativeVolumes?.length ? dil.alternativeVolumes.join(', ') : null)
       ),
+      ...dilTables.map((tbl, idx) => renderSplTableBlock(`Tabla Oficial SPL de Dilución${dilTables.length > 1 ? ` #${idx + 1}` : ''}`, tbl)),
       dil.restrictions
         ? h('div', { className: 'alert-box alert-warning', style: 'margin-top:12px;margin-bottom:0' }, h('strong', {}, 'Restricciones importantes: '), dil.restrictions)
         : null
@@ -265,6 +304,7 @@ export function renderMonographView(ctx, monograph, scanContext = null) {
 
   // 5. ESTABILIDAD CARD
   const stab = monograph.stability || {};
+  const stabTables = monograph.splTables?.stability || [];
   wrap.append(
     h(
       'section',
@@ -291,7 +331,8 @@ export function renderMonographView(ctx, monograph, scanContext = null) {
         kv('Protección de la Luz', stab.lightProtection),
         kv('Tipo de Recipiente / Restricciones', stab.containerRestrictions),
         kv('Producto Sin Abrir', stab.storageUnopened)
-      )
+      ),
+      ...stabTables.map((tbl, idx) => renderSplTableBlock(`Tabla Oficial SPL de Estabilidad${stabTables.length > 1 ? ` #${idx + 1}` : ''}`, tbl))
     )
   );
 
@@ -695,5 +736,30 @@ function kv(label, value, isMono = false) {
     { className: 'kv-item' },
     h('span', { className: 'kv-label' }, label),
     h('span', { className: `kv-value ${isMono ? 'mono' : ''}` }, verifiedValue(value))
+  );
+}
+
+function renderSplTableBlock(title, tbl) {
+  if (!tbl?.rows?.length) return null;
+  const rows = tbl.rows.slice(0, 14);
+  return h(
+    'div',
+    { style: 'margin-top:12px;overflow-x:auto;border:1px solid var(--border-subtle);border-radius:14px;padding:10px;background:var(--bg-input)' },
+    h('div', { className: 'section-label', style: 'margin-bottom:8px' }, title),
+    h(
+      'table',
+      { className: 'compare-table', style: 'font-size:0.82rem' },
+      h(
+        'tbody',
+        {},
+        ...rows.map((cells, idx) =>
+          h(
+            'tr',
+            {},
+            ...cells.map((c) => h(idx === 0 ? 'th' : 'td', { style: 'padding:6px 8px' }, c))
+          )
+        )
+      )
+    )
   );
 }
