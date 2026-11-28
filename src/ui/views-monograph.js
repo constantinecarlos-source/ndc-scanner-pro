@@ -458,13 +458,49 @@ function buildPiggybackBlock(ctx, monograph, pb, protoMatch) {
       )
     );
   } else {
-    container.append(
-      h(
-        'div',
-        { className: 'alert-box alert-warning', style: 'font-size:0.88rem' },
-        'Piggyback habitual no establecido con evidencia suficiente para esta presentación. Consulta la etiqueta oficial o guarda un protocolo interno validado por el farmacéutico.'
-      )
-    );
+    // Check if our verified home-infusion library has a documented Piggyback for the SAME active ingredient
+    // from another manufacturer — show ONLY as clearly labeled orientative reference (never as official for this manufacturer!)
+    const firstWord = String(monograph.genericName || '').toLowerCase().split(/[\s/,]+/)[0];
+    const refMatch =
+      firstWord.length >= 4
+        ? DRUG_LIBRARY.find(
+            (d) =>
+              d.id !== monograph.id &&
+              d.genericName.toLowerCase().includes(firstWord) &&
+              d.dilution?.piggybackHabitual
+          )
+        : null;
+
+    if (refMatch) {
+      const refPb = refMatch.dilution.piggybackHabitual;
+      container.append(
+        h(
+          'div',
+          { className: 'kv-item', style: 'border-color:var(--warn-border);background:var(--warn-bg)' },
+          h(
+            'div',
+            { className: 'row-between', style: 'margin-bottom:6px' },
+            h('span', { className: 'kv-label', style: 'color:var(--warn-fg);margin:0' }, `REFERENCIA DE DILUCIÓN · ${refPb.doseLabel}`),
+            h('span', { className: 'badge badge-pending' }, '⚠ Referencia Otro Fabricante')
+          ),
+          h('div', { className: 'big-metric', style: 'font-size:1.35rem;margin-bottom:4px' }, `${refPb.nominalVolumeMl} mL ${refPb.diluent}`),
+          h('div', { style: 'font-weight:700;font-size:0.88rem;margin-bottom:6px' }, `Concentración nominal de referencia: ${refPb.nominalConcentration}`),
+          h(
+            'p',
+            { style: 'font-size:0.82rem;margin:0' },
+            `Esta etiqueta específica (${monograph.manufacturer}) no indicó un volumen fijo en texto simple. Referencia orientativa basada en ${refMatch.manufacturer} (${refMatch.source?.name}). Confirma siempre contra el insert oficial de DailyMed del vial escaneado y tu protocolo interno.`
+          )
+        )
+      );
+    } else {
+      container.append(
+        h(
+          'div',
+          { className: 'alert-box alert-warning', style: 'font-size:0.88rem' },
+          'Piggyback habitual no establecido con evidencia suficiente para esta presentación. Consulta la etiqueta oficial o guarda un protocolo interno validado por el farmacéutico.'
+        )
+      );
+    }
   }
 
   // 9-Size Quick Piggyback Selector (25..1000 mL) -> opens Calculator directly with chosen custom bag!

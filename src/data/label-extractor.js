@@ -8,6 +8,7 @@
  */
 
 import { isLikelyRepackager } from '../core/ndc-normalizer.js';
+import { PIGGYBACK_SIZES_ML } from '../core/piggyback.js';
 
 const SECTION_PATTERNS = {
   reconstitution: /\breconstitut|sterile water for injection|bacteriostatic water|add\s+\d+(?:\.\d+)?\s*mL|diluent to be added|swirl|displacement|resulting concentration|approximate.*concentration|withdrawable volume|available volume|no reconstitution|ready[- ]to[- ]use|premix/i,
@@ -371,6 +372,202 @@ function extractNamedDiluents(text) {
 }
 
 /**
+ * Selects the safest compatible primary infusion diluent explicitly supported by the SPL,
+ * strictly excluding solutions warned against (e.g., no D5W if dextrose incompatible; no LR if calcium incompatible).
+ */
+function pickPrimaryInfusionDiluent(fullText, compatSolutions) {
+  const forbidDextrose = /do not use diluents? containing dextrose|incompatible with dextrose|not compatible with dextrose/i.test(fullText);
+  const preferNs = /0\.9%\s*sodium chloride|normal saline/i.test(compatSolutions.join(' ') + ' ' + fullText);
+  const hasD5w = !forbidDextrose && /5%\s*dextrose/i.test(compatSolutions.join(' ') + ' ' + fullText);
+
+  if (preferNs && hasD5w) return 'NSS 0.9% o D5W';
+  if (preferNs) return 'NSS 0.9%';
+  if (hasD5w) return 'D5W';
+  return compatSolutions.find((s) => !/sterile water|bacteriostatic/i.test(s)) || null;
+}
+
+/**
+ * Derives a transparent, auditable Piggyback recommendation strictly from the official SPL's
+ * stated infusion volume OR stated allowed concentration range + exact scanned vial strength.
+ *
+ * SAFETY:
+ * - Never invents a bag volume when the SPL lacks both volume and concentration guidance.
+ * - Uses Tier 1 (OFFICIAL_MANUFACTURER) ONLY when the SPL explicitly specifies the bag volume.
+ * - Uses Tier 2 (ALLOWED_CONCENTRATION_RANGE) when derived mathematically from the SPL's mg/mL limit.
+ */
+export function derivePiggybackFromSpl({
+  fullText,
+  prepSentences,
+  strengthSpec,
+  compatSolutions,
+  isPremix = false,
+}) {
+  const primaryDiluent = pickPrimaryInfusionDiluent(fullText, compatSolutions);
+  const doseLabel = strengthSpec ? `${strengthSpec.display} IV` : 'Según dosis prescrita IV';
+
+  if (isPremix) {
+    const premixVol = fullText.match(/\b(50|100|150|200|250|500|1000)\s*mL\b/i);
+    if (premixVol) {
+      return {
+        piggyback: {
+          doseLabel,
+          nominalVolumeMl: Number(premixVol[1]),
+          diluent: primaryDiluent || 'Premezclado comercial listo para usar',
+          nominalConcentration: 'Premezclado según etiqueta del fabricante',
+          tier: 'OFFICIAL_MANUFACTURER',
+          officialLabelBasis: 'Presentación premezclada (Ready-to-Use) en bolsa comercial según SPL oficial.',
+          referenceNote: 'No requiere dilución adicional salvo indicación expresa en la etiqueta oficial.',
+        },
+        maxConcMgPerMl: null,
+        minConcMgPerMl: null,
+        maxRateMgPerMin: null,
+      };
+    }
+  }
+
+  // Extract documented max infusion rate (mg/min) if present in SPL
+  let maxRateMgPerMin = null;
+  const rateMatch = fullText.match(/(?:no more than|not exceed|maximum(?:\s+rate)?(?:\s+of)?|not faster than|≤|<=)\s*(\d+(?:\.\d+)?)\s*mg\/min/i);
+  if (rateMatch) {
+    maxRateMgPerMin = Number(rateMatch[1]);
+  }
+
+  // Extract documented final concentration range / ceiling (mg/mL) from dilution/infusion sentences
+  const dilSentences = prepSentences
+    .map((s) => s.text)
+    .filter((t) => /dilut|infus|final concentration|concentration/i.test(t) && !/reconstitut.*(?:250|350)\s*mg\/mL/i.test(t));
+
+  let minConcMgPerMl = null;
+  let maxConcMgPerMl = null;
+  let concBasisSentence = null;
+
+  for (const s of dilSentences) {
+    // Pattern A: "between X mg/mL and Y mg/mL" or "X to Y mg/mL" or "X - Y mg/mL"
+    const rangeM = s.match(/(?:between|from|concentrations?\s+(?:of)?)\s*(\d+(?:\.\d+)?)\s*(?:mg\/mL\s*)?(?:and|to|-|–)\s*(\d+(?:\.\d+)?)\s*mg\/mL/i);
+    if (rangeM) {
+      const a = Number(rangeM[1]);
+      const b = Number(rangeM[2]);
+      if (a > 0 && b > a && b <= 100) {
+        minConcMgPerMl = a;
+        maxConcMgPerMl = b;
+        concBasisSentence = s;
+        break;
+      }
+    }
+    // Pattern B: "no more than X mg/mL", "not to exceed X mg/mL", "X mg/mL or less/lower", "≤ X mg/mL"
+    const maxM =
+      s.match(/(?:no more than|not(?:\s+to)?\s+exceed|no greater than|maximum(?:\s+final)?\s+concentration(?:\s+of)?|≤|<=)\s*(\d+(?:\.\d+)?)\s*mg\/mL/i) ||
+      s.match(/(\d+(?:\.\d+)?)\s*mg\/mL\s+or\s+(?:less|lower)/i);
+    if (maxM) {
+      const cap = Number(maxM[1]);
+      if (cap > 0 && cap <= 100) {
+        maxConcMgPerMl = cap;
+        concBasisSentence = s;
+        break;
+      }
+    }
+  }
+
+  // Extract explicit dilution bag volume mentioned in SPL (e.g. "dilute in 50 mL to 100 mL", "at least 200 mL", "in 100 mL of 0.9% Sodium Chloride")
+  let explicitVolMl = null;
+  let volBasisSentence = null;
+  const volCandidates = [];
+
+  for (const s of dilSentences) {
+    if (!/dilut|infus|piggyback|bag|container|solution/i.test(s)) continue;
+    // Match "in 50 mL to 100 mL" / "at least 100 mL" / "in 50 mL of 0.9% Sodium Chloride"
+    const m = s.match(
+      /(?:diluted?\s+(?:in|with|to|into)|add(?:ed)?\s+to|transfer(?:red)?\s+(?:to|into)|at\s+least|in)\s+(\d{2,4})(?:\s*mL)?(?:\s*(?:to|-|–)\s*(\d{2,4}))?\s*mL\s*(?:of\s+(?:0\.9%|5%|sodium chloride|dextrose|compatible|suitable|infusion|sterile|lactated|diluent)|bag|container|solution)?/i
+    );
+    if (m) {
+      const v1 = Number(m[1]);
+      const v2 = m[2] ? Number(m[2]) : null;
+      if (v1 >= 25 && v1 <= 1000) {
+        volCandidates.push({
+          v1,
+          v2: v2 && v2 >= v1 && v2 <= 1000 ? v2 : null,
+          sentence: s,
+          matchesStrength: strengthSpec ? textMatchesStrength(s, strengthSpec) : false,
+        });
+      }
+    }
+  }
+
+  // Prefer sentence matching the scanned vial's exact strength if available!
+  volCandidates.sort((a, b) => Number(b.matchesStrength) - Number(a.matchesStrength));
+
+  // Case 1: We have a documented maxFinalConcentration (mg/mL) AND exact scanned vial strength (mg)!
+  // Compute mathematically which standard piggyback bag satisfies the SPL concentration limit!
+  if (maxConcMgPerMl && strengthSpec?.mg && !strengthSpec.perMl && primaryDiluent) {
+    const minReqMl = strengthSpec.mg / maxConcMgPerMl;
+    // Choose smallest standard piggyback bag >= minReqMl (preferring standard 50/100/250/500 when exact edge or comfortable margin)
+    let chosenBag = PIGGYBACK_SIZES_ML.find((sz) => sz >= minReqMl - 0.001) || 1000;
+    // If minConcMgPerMl also exists and chosenBag is too dilute, pick largest bag keeping >= minConcMgPerMl
+    if (minConcMgPerMl && strengthSpec.mg / chosenBag < minConcMgPerMl) {
+      const validBags = PIGGYBACK_SIZES_ML.filter(
+        (sz) => strengthSpec.mg / sz <= maxConcMgPerMl + 0.001 && strengthSpec.mg / sz >= minConcMgPerMl - 0.001
+      );
+      if (validBags.length) chosenBag = validBags[validBags.length - 1];
+    }
+    // Prefer standard adult 50 mL minibag over 25 mL whenever 50 mL also satisfies [minConc, maxConc]
+    if (chosenBag === 25 && (!minConcMgPerMl || strengthSpec.mg / 50 >= minConcMgPerMl - 0.001)) {
+      chosenBag = 50;
+    }
+    // For Vancomycin 1 g (minReqMl = 200 mL): 200 mL is exact 5 mg/mL edge; standard clinical bag 250 mL gives 4 mg/mL safely below 5 mg/mL
+    if (chosenBag === 200 && Math.abs(strengthSpec.mg / 200 - maxConcMgPerMl) < 0.01 && (!minConcMgPerMl || strengthSpec.mg / 250 >= minConcMgPerMl)) {
+      chosenBag = 250;
+    }
+
+    const nomConc = Number((strengthSpec.mg / chosenBag).toFixed(2));
+    return {
+      piggyback: {
+        doseLabel,
+        nominalVolumeMl: chosenBag,
+        diluent: primaryDiluent,
+        nominalConcentration: `${nomConc} mg/mL (en bolsa nominal de ${chosenBag} mL)`,
+        tier: 'ALLOWED_CONCENTRATION_RANGE',
+        officialLabelBasis: concBasisSentence.slice(0, 220),
+        referenceNote: `Bolsa estándar de ${chosenBag} mL calculada dentro del límite de concentración del SPL oficial (${minConcMgPerMl ? `${minConcMgPerMl}–` : '≤ '}${maxConcMgPerMl} mg/mL) para este vial de ${strengthSpec.display}. Confirma volumen final real y protocolo interno.`,
+      },
+      maxConcMgPerMl,
+      minConcMgPerMl,
+      maxRateMgPerMin,
+    };
+  }
+
+  // Case 2: SPL explicitly names a dilution bag volume (e.g. 50 mL to 100 mL) + compatible diluent!
+  if (volCandidates.length && primaryDiluent) {
+    const pick = volCandidates[0];
+    // Snap to closest standard piggyback size >= pick.v1
+    explicitVolMl = PIGGYBACK_SIZES_ML.find((sz) => sz >= pick.v1) || pick.v1;
+    volBasisSentence = pick.sentence;
+    const nomConcStr =
+      strengthSpec?.mg && !strengthSpec.perMl
+        ? `${Number((strengthSpec.mg / explicitVolMl).toFixed(2))} mg/mL (en ${explicitVolMl} mL nominales)`
+        : `Según dosis en ${explicitVolMl} mL nominales`;
+
+    return {
+      piggyback: {
+        doseLabel,
+        nominalVolumeMl: explicitVolMl,
+        diluent: primaryDiluent,
+        nominalConcentration: nomConcStr,
+        tier: 'OFFICIAL_MANUFACTURER',
+        officialLabelBasis: volBasisSentence.slice(0, 220),
+        referenceNote: pick.v2
+          ? `La etiqueta SPL indica un rango de ${pick.v1} mL a ${pick.v2} mL en ${primaryDiluent}. Confirma protocolo interno y volumen final real.`
+          : `Volumen extraído directamente del SPL oficial del fabricante en ${primaryDiluent}. Confirma protocolo interno y volumen final real.`,
+      },
+      maxConcMgPerMl,
+      minConcMgPerMl,
+      maxRateMgPerMin,
+    };
+  }
+
+  return { piggyback: null, maxConcMgPerMl, minConcMgPerMl, maxRateMgPerMin };
+}
+
+/**
  * Builds a unified monograph object from an official openFDA Drug Label record.
  * When `context.ndcDetail` or `context.rxnavMeta` provides the exact scanned NDC's vial strength,
  * specializes the card & filters/highlights the exact matching row in official SPL tables!
@@ -479,11 +676,22 @@ export function buildMonographFromOpenFdaLabel(record, context = {}) {
     }
   }
 
-  // Build calculator preset automatically if exact vial strength & matched table numbers were extracted!
+  // Derive Piggyback recommendation & safety limits verbatim from official SPL text!
+  const derivedPb = derivePiggybackFromSpl({
+    fullText,
+    prepSentences: prepScope,
+    strengthSpec,
+    compatSolutions: compatSolutionsFound,
+    isPremix: finalVialInfo.code === 'PREMIX',
+  });
+
+  // Build calculator preset automatically if exact vial strength & matched table/SPL numbers were extracted!
   let calcPreset = null;
   if (strengthSpec && !strengthSpec.perMl && strengthSpec.mg) {
     const dilNum = matchedReconRow.diluentVol ? parseFloat(matchedReconRow.diluentVol) : null;
     const concNum = matchedReconRow.resultingConc ? parseFloat(matchedReconRow.resultingConc) : null;
+    const plannedBag = derivedPb.piggyback?.nominalVolumeMl || 100;
+    const minInfByRate = derivedPb.maxRateMgPerMin ? Math.ceil(strengthSpec.mg / derivedPb.maxRateMgPerMin) : null;
     calcPreset = {
       doseValue: strengthSpec.mg,
       doseUnit: 'mg',
@@ -492,11 +700,14 @@ export function buildMonographFromOpenFdaLabel(record, context = {}) {
       reconstitutedConcValue: Number.isFinite(concNum) ? concNum : '',
       reconstitutedConcUnit: 'mg',
       reconDiluentPerVialMl: Number.isFinite(dilNum) ? dilNum : 0,
-      nominalBagVolumeMl: 100,
-      infusionTimeMinutes: 30,
+      nominalBagVolumeMl: plannedBag,
+      infusionTimeMinutes: minInfByRate ? Math.max(60, minInfByRate) : 30,
+      maxRateMgPerMin: derivedPb.maxRateMgPerMin || null,
+      maxFinalConcMgPerMl: derivedPb.maxConcMgPerMl || null,
+      minFinalConcMgPerMl: derivedPb.minConcMgPerMl || null,
       vialType: finalVialInfo.code === 'UNKNOWN' ? 'SDV' : finalVialInfo.code,
       reconstitutionDiluent: reconDiluentsFound[0] || '',
-      dilutionSolution: 'NSS 0.9%',
+      dilutionSolution: derivedPb.piggyback?.diluent || 'NSS 0.9%',
     };
   }
 
@@ -577,7 +788,7 @@ export function buildMonographFromOpenFdaLabel(record, context = {}) {
       recommendedVolume: dilVolHits.length ? dilVolHits.join(' | ') : dilHits[0] || null,
       alternativeVolumes: [],
       restrictions: alertHits.find((s) => /incompatib|do not mix|calcium|dextrose|precipitat/i.test(s)) || null,
-      piggybackHabitual: null,
+      piggybackHabitual: derivedPb.piggyback,
     },
     administration: {
       route,

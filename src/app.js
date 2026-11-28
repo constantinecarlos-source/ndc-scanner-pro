@@ -13,7 +13,7 @@ import { renderLibraryView } from './ui/views-library.js';
 import { resolveDrugQuery } from './data/api-client.js';
 import { addHistoryItem, getSettings, saveSettings } from './data/storage.js';
 
-export const APP_VERSION = '2.2.0';
+export const APP_VERSION = '2.3.0';
 
 const state = {
   route: 'home',
