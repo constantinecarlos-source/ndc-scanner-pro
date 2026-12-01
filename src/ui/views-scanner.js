@@ -19,6 +19,7 @@ import {
 import { parseBarcode } from '../core/gs1-parser.js';
 import { gtinToNdcCandidates } from '../core/ndc-normalizer.js';
 import { getSettings } from '../data/storage.js';
+import { renderRxVisionPanel } from './views-rx-vision.js';
 
 let activeScanner = null;
 
@@ -31,6 +32,49 @@ export function stopActiveCamera() {
 
 export function renderScannerView(ctx, opts = {}) {
   stopActiveCamera();
+  const outer = h('div', {});
+  let activeTab = opts.tab === 'rxvision' ? 'rxvision' : 'barcode';
+  const bodySlot = h('div', {});
+
+  const tabBarcode = h(
+    'button',
+    {
+      id: 'scanner-tab-barcode',
+      className: `chip ${activeTab === 'barcode' ? 'active' : ''}`,
+      onClick: () => selectScannerTab('barcode', { autoStart: false }),
+    },
+    '▣ Código de Barras / Vial'
+  );
+  const tabRxVision = h(
+    'button',
+    {
+      id: 'scanner-tab-rxvision',
+      className: `chip ${activeTab === 'rxvision' ? 'active' : ''}`,
+      onClick: () => selectScannerTab('rxvision'),
+    },
+    '👁 Rx Vision (Orden)'
+  );
+
+  function selectScannerTab(nextTab, tabOpts = {}) {
+    stopActiveCamera();
+    activeTab = nextTab;
+    tabBarcode.classList.toggle('active', nextTab === 'barcode');
+    tabRxVision.classList.toggle('active', nextTab === 'rxvision');
+    bodySlot.replaceChildren(
+      nextTab === 'rxvision' ? renderRxVisionPanel(ctx) : buildBarcodeScannerPanel(ctx, tabOpts)
+    );
+  }
+
+  outer.append(
+    h('div', { className: 'chip-group', style: 'margin-bottom:14px' }, tabBarcode, tabRxVision),
+    bodySlot
+  );
+
+  selectScannerTab(activeTab, opts);
+  return outer;
+}
+
+function buildBarcodeScannerPanel(ctx, opts = {}) {
   const wrap = h('div', {});
   const settings = getSettings();
 

@@ -39,7 +39,7 @@ export function renderCalculatorView(ctx, init = {}) {
     activeCalcTab = tab;
     tabGeneral.classList.toggle('active', tab === 'general');
     tabMtx.classList.toggle('active', tab === 'mtx');
-    bodySlot.replaceChildren(tab === 'mtx' ? renderMtxBicarbPanel() : buildGeneralCalculator(ctx, init));
+    bodySlot.replaceChildren(tab === 'mtx' ? renderMtxBicarbPanel(init.mtxPrefill || {}) : buildGeneralCalculator(ctx, init));
   }
 
   outer.append(

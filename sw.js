@@ -6,7 +6,7 @@
  * - Supports controlled version updates via SKIP_WAITING message
  */
 
-const CACHE_VERSION = 'ndc-scanner-pro-v2.4.0';
+const CACHE_VERSION = 'ndc-scanner-pro-v2.6.0';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
@@ -23,6 +23,8 @@ const APP_SHELL_ASSETS = [
   './src/core/piggyback.js',
   './src/core/iv-calculator.js',
   './src/core/mtx-bicarb.js',
+  './src/core/rx-vision-parser.js',
+  './src/core/iv-timeline.js',
   './src/core/compounding.js',
   './src/core/usp-bud.js',
   './src/core/cpr-generator.js',
@@ -35,10 +37,12 @@ const APP_SHELL_ASSETS = [
   './src/ui/components.js',
   './src/ui/views-home.js',
   './src/ui/views-scanner.js',
+  './src/ui/views-rx-vision.js',
   './src/ui/views-monograph.js',
   './src/ui/views-calculator.js',
   './src/ui/views-mtx-bicarb.js',
   './src/ui/views-compounding.js',
+  './src/ui/views-timeline.js',
   './src/ui/views-library.js',
 ];
 

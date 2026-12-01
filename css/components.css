@@ -525,3 +525,146 @@ details.disclosure .disclosure-body {
   max-width: calc(100vw - 32px);
   text-align: center;
 }
+
+/* IV Therapy Timeline — Progress Bar & Visual Calendar */
+.timeline-progress-track {
+  width: 100%;
+  height: 10px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+  margin: 8px 0 6px;
+}
+
+.timeline-progress-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: var(--radius-pill);
+  transition: width 0.25s ease;
+}
+
+.cal-month {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  margin-bottom: 12px;
+}
+
+.cal-month-title {
+  font-size: 0.95rem;
+  font-weight: 800;
+  margin-bottom: 8px;
+  color: var(--text-primary);
+}
+
+.cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.cal-weekday {
+  text-align: center;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  padding-bottom: 4px;
+}
+
+.cal-cell {
+  min-height: 46px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 2px;
+  position: relative;
+}
+
+.cal-cell-empty {
+  background: transparent;
+  border: none;
+}
+
+.cal-day-num {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  line-height: 1.1;
+}
+
+.cal-cell-active {
+  background: rgba(20, 184, 166, 0.14);
+  border-color: rgba(20, 184, 166, 0.42);
+}
+
+.cal-cell-active .cal-day-num {
+  color: var(--text-primary);
+}
+
+.cal-cell-done {
+  background: var(--bg-surface-elevated);
+  border-color: var(--border-strong);
+  opacity: 0.78;
+}
+
+.cal-cell-start,
+.cal-cell-end {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.cal-cell-start .cal-day-num,
+.cal-cell-end .cal-day-num,
+.cal-cell-start .cal-dose-tag,
+.cal-cell-end .cal-dose-tag {
+  color: var(--text-on-accent);
+}
+
+.cal-cell-delivery {
+  box-shadow: inset 0 0 0 2px var(--warn-border);
+}
+
+.cal-dose-tag {
+  font-size: 0.65rem;
+  font-weight: 700;
+  color: var(--accent);
+  line-height: 1.1;
+  margin-top: 2px;
+}
+
+.cal-markers {
+  display: flex;
+  gap: 2px;
+  margin-top: 1px;
+  font-size: 0.62rem;
+  line-height: 1;
+}
+
+.cal-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  margin-bottom: 12px;
+}
+
+.cal-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cal-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  display: inline-block;
+}
+

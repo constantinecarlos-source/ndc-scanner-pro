@@ -8,6 +8,7 @@ import { FREQUENCY_OPTIONS, generateCompoundingWorksheet } from '../core/compoun
 import { PIGGYBACK_SIZES_ML } from '../core/piggyback.js';
 import { evaluateUsp797Bud, lookupNioshStatus, USP_797_VERSION, NIOSH_VERSION } from '../core/usp-bud.js';
 import { DRUG_LIBRARY } from '../data/drug-library.js';
+import { renderTimelinePanel } from './views-timeline.js';
 
 export function renderCompoundingView(ctx, opts = {}) {
   const wrap = h('div', {});
@@ -16,14 +17,22 @@ export function renderCompoundingView(ctx, opts = {}) {
 
   const tabSlot = h('div', {});
 
-  const tabBatch = h('button', { className: `chip ${activeTab === 'batch' ? 'active' : ''}`, onClick: () => switchTab('batch') }, '🧪 Hoja de Compounding');
-  const tabUsp = h('button', { className: `chip ${activeTab === 'usp' ? 'active' : ''}`, onClick: () => switchTab('usp') }, '🛡 USP <797> BUD y USP <800>');
+  const tabBatch = h('button', { id: 'comp-tab-batch', className: `chip ${activeTab === 'batch' ? 'active' : ''}`, onClick: () => switchTab('batch') }, '🧪 Compounding');
+  const tabTimeline = h('button', { id: 'comp-tab-timeline', className: `chip ${activeTab === 'timeline' ? 'active' : ''}`, onClick: () => switchTab('timeline') }, '📅 IV Timeline');
+  const tabUsp = h('button', { id: 'comp-tab-usp', className: `chip ${activeTab === 'usp' ? 'active' : ''}`, onClick: () => switchTab('usp') }, '🛡 USP <797>/<800>');
 
   function switchTab(t) {
     activeTab = t;
     tabBatch.classList.toggle('active', t === 'batch');
+    tabTimeline.classList.toggle('active', t === 'timeline');
     tabUsp.classList.toggle('active', t === 'usp');
-    tabSlot.replaceChildren(t === 'batch' ? buildBatchPanel() : buildUspPanel());
+    if (t === 'timeline') {
+      tabSlot.replaceChildren(renderTimelinePanel(opts.timelinePrefill || {}));
+    } else if (t === 'usp') {
+      tabSlot.replaceChildren(buildUspPanel());
+    } else {
+      tabSlot.replaceChildren(buildBatchPanel());
+    }
   }
 
   function buildBatchPanel() {
@@ -302,7 +311,7 @@ export function renderCompoundingView(ctx, opts = {}) {
   }
 
   wrap.append(
-    h('div', { className: 'chip-group', style: 'margin-bottom:14px' }, tabBatch, tabUsp),
+    h('div', { className: 'chip-group', style: 'margin-bottom:14px' }, tabBatch, tabTimeline, tabUsp),
     tabSlot
   );
 

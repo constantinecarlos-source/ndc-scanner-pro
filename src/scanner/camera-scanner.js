@@ -507,6 +507,81 @@ export async function runOcrNdcFromImage(file, onProgress) {
 }
 
 /**
+ * Runs 100% local on-device OCR on a photographed/imported medical order for Rx Vision.
+ * Preprocesses image locally on an offscreen canvas (grayscale + contrast boost) and runs
+ * Tesseract.js entirely in-browser memory — ZERO photos or patient PHI leave the device.
+ * @param {File|Blob} file
+ * @param {Function} [onProgress]
+ * @returns {Promise<{ ok: boolean, rawText: string, confidence?: number, error?: string }>}
+ */
+export async function runLocalOrderOcr(file, onProgress) {
+  if (!file) return { ok: false, rawText: '', error: 'No se seleccionó ninguna imagen.' };
+  const objectUrl = URL.createObjectURL(file);
+  let canvas = null;
+  try {
+    if (!window.Tesseract) {
+      onProgress?.('Cargando motor OCR local en el dispositivo (Tesseract)…');
+      await new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = TESSERACT_CDN_URL;
+        s.async = true;
+        s.onload = resolve;
+        s.onerror = () =>
+          reject(new Error('No se pudo cargar el motor OCR local. Verifica conexión inicial o pega el texto manualmente.'));
+        document.head.appendChild(s);
+      });
+    }
+
+    onProgress?.('Optimizando contraste de imagen localmente (sin subir a servidores)…');
+    const img = new Image();
+    img.src = objectUrl;
+    await img.decode();
+
+    const maxDim = 2000;
+    const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+    canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+    canvas.height = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+    const ctx2d = canvas.getContext('2d', { willReadFrequently: true });
+    ctx2d.fillStyle = '#ffffff';
+    ctx2d.fillRect(0, 0, canvas.width, canvas.height);
+    ctx2d.filter = 'grayscale(1) contrast(1.35)';
+    ctx2d.drawImage(img, 0, 0, canvas.width, canvas.height);
+    ctx2d.filter = 'none';
+
+    onProgress?.('Extrayendo texto de la orden localmente en el dispositivo…');
+    const result = await window.Tesseract.recognize(canvas, 'eng', {
+      logger: (info) => {
+        if (info.status === 'recognizing text' && typeof info.progress === 'number') {
+          onProgress?.(`Rx Vision OCR local: ${Math.round(info.progress * 100)}%`);
+        }
+      },
+    });
+
+    const rawText = String(result?.data?.text || '').trim();
+    const confidence = typeof result?.data?.confidence === 'number' ? Math.round(result.data.confidence) : null;
+    if (!rawText) {
+      return {
+        ok: false,
+        rawText: '',
+        confidence,
+        error: 'No se pudo leer texto claro en la foto. Acerca la cámara con buena iluminación o pega el texto manualmente.',
+      };
+    }
+    return { ok: true, rawText, confidence, error: null };
+  } catch (err) {
+    return { ok: false, rawText: '', error: `Error OCR local: ${err.message}` };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+    // Wipe temporary pixel buffer immediately from memory
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+  }
+}
+
+/**
  * Translates browser getUserMedia errors into actionable Spanish explanations.
  */
 export function explainCameraError(err) {

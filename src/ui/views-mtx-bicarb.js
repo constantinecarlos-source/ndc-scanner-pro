@@ -22,7 +22,7 @@ import {
   formatMtxCompoundingNote,
 } from '../core/mtx-bicarb.js';
 
-export function renderMtxBicarbPanel() {
+export function renderMtxBicarbPanel(prefill = {}) {
   const wrap = h('div', {});
   let mode = 'single'; // 'single' | 'split'
   const panelSlot = h('div', {});
@@ -76,17 +76,53 @@ export function renderMtxBicarbPanel() {
   }
 
   function buildSingleMode() {
-    const fDose = h('input', { id: 'mtx-dose', className: 'input', type: 'number', min: '0', step: 'any', inputmode: 'decimal', placeholder: 'Ej. 15000 o 15' });
+    const preUnit = prefill.mtxDoseUnit === 'g' ? 'g' : 'mg';
+    const fDose = h('input', {
+      id: 'mtx-dose',
+      className: 'input',
+      type: 'number',
+      min: '0',
+      step: 'any',
+      inputmode: 'decimal',
+      placeholder: 'Ej. 15000 o 15',
+      value: prefill.mtxDoseValue != null && prefill.mtxDoseValue !== '' ? String(prefill.mtxDoseValue) : '',
+    });
     const fUnit = h(
       'select',
       { id: 'mtx-unit', className: 'select' },
-      h('option', { value: 'mg', selected: true }, 'mg'),
-      h('option', { value: 'g' }, 'g (gramos)')
+      h('option', { value: 'mg', selected: preUnit === 'mg' }, 'mg'),
+      h('option', { value: 'g', selected: preUnit === 'g' }, 'g (gramos)')
     );
     const fMtxConc = h('input', { id: 'mtx-conc', className: 'input', type: 'number', min: '0', step: 'any', inputmode: 'decimal', value: String(MTX_DEFAULTS.mtxConcMgPerMl) });
-    const fD5w = h('input', { id: 'mtx-d5w', className: 'input', type: 'number', min: '0', step: 'any', inputmode: 'decimal', placeholder: 'Ej. 630 o 665' });
-    const fBicarb = h('input', { id: 'mtx-bicarb-meql', className: 'input', type: 'number', min: '0', step: 'any', inputmode: 'decimal', value: '40' });
-    const fHours = h('input', { id: 'mtx-hours', className: 'input', type: 'number', min: '0', step: 'any', inputmode: 'decimal', placeholder: 'Ej. 4 (opcional)' });
+    const fD5w = h('input', {
+      id: 'mtx-d5w',
+      className: 'input',
+      type: 'number',
+      min: '0',
+      step: 'any',
+      inputmode: 'decimal',
+      placeholder: 'Ej. 630 o 665',
+      value: prefill.d5wVolumeMl != null && prefill.d5wVolumeMl !== '' ? String(prefill.d5wVolumeMl) : '',
+    });
+    const fBicarb = h('input', {
+      id: 'mtx-bicarb-meql',
+      className: 'input',
+      type: 'number',
+      min: '0',
+      step: 'any',
+      inputmode: 'decimal',
+      value: prefill.bicarbMeqPerLiter != null && prefill.bicarbMeqPerLiter !== '' ? String(prefill.bicarbMeqPerLiter) : '40',
+    });
+    const fHours = h('input', {
+      id: 'mtx-hours',
+      className: 'input',
+      type: 'number',
+      min: '0',
+      step: 'any',
+      inputmode: 'decimal',
+      placeholder: 'Ej. 4 (opcional)',
+      value: prefill.infusionHours != null && prefill.infusionHours !== '' ? String(prefill.infusionHours) : '',
+    });
 
     const fBicarbStock = h(
       'select',
@@ -162,7 +198,7 @@ export function renderMtxBicarbPanel() {
       resultsSlot.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
 
-    return h(
+    const singleWrap = h(
       'div',
       {},
       h(
@@ -171,6 +207,9 @@ export function renderMtxBicarbPanel() {
         h('span', { className: 'section-label' }, '☣ Oncología / Alta Dosis IV · USP <800>'),
         h('h2', { style: 'margin-bottom:6px' }, 'Calculadora Methotrexate + D5W + Bicarbonato'),
         h('p', { className: 'text-muted', style: 'font-size:0.86rem;margin-bottom:14px' }, 'Calcula volumen de Methotrexate (PF), subtotal con D5W, mEq y mL exactos de NaHCO3 (30, 40 mEq/L o personalizado), volumen final total y velocidad de infusión.'),
+        prefill.fromRxVision
+          ? h('div', { className: 'alert-box alert-protocol', style: 'font-size:0.85rem' }, '👁 Campos precargados desde Rx Vision. Confirma dosis, volumen de D5W, mEq/L de NaHCO3 y duración contra la orden original antes de preparar.')
+          : null,
         h(
           'div',
           { className: 'grid-2' },
@@ -197,6 +236,12 @@ export function renderMtxBicarbPanel() {
       ),
       resultsSlot
     );
+
+    if (prefill.autoCalculate && fDose.value && fD5w.value) {
+      setTimeout(() => compute(), 30);
+    }
+
+    return singleWrap;
   }
 
   function buildSplitMode() {

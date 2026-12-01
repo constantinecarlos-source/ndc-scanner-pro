@@ -90,6 +90,21 @@ export function renderHomeView(ctx) {
     h(
       'button',
       {
+        id: 'tile-rxvision',
+        className: 'action-tile',
+        onClick: () => ctx.navigate('scanner', { tab: 'rxvision' }),
+      },
+      h('span', { className: 'tile-icon' }, '👁'),
+      h(
+        'div',
+        {},
+        h('div', { className: 'tile-title' }, 'Rx Vision (Orden Médica)'),
+        h('div', { className: 'tile-desc' }, 'Foto OCR 100% local · extrae dosis, frecuencia, vía y alertas')
+      )
+    ),
+    h(
+      'button',
+      {
         id: 'tile-search',
         className: 'action-tile',
         onClick: () => ctx.navigate('library', { tab: 'catalog' }),
@@ -145,6 +160,21 @@ export function renderHomeView(ctx) {
         {},
         h('div', { className: 'tile-title' }, 'MTX + Bicarbonato'),
         h('div', { className: 'tile-desc' }, 'Methotrexate + D5W + NaHCO3 (30/40 mEq/L) y bolsas por horas')
+      )
+    ),
+    h(
+      'button',
+      {
+        id: 'tile-timeline',
+        className: 'action-tile',
+        onClick: () => ctx.navigate('compounding', { tab: 'timeline' }),
+      },
+      h('span', { className: 'tile-icon' }, '📅'),
+      h(
+        'div',
+        {},
+        h('div', { className: 'tile-title' }, 'IV Therapy Timeline'),
+        h('div', { className: 'tile-desc' }, 'Calendario visual, despachos, dosis restantes y suplidos')
       )
     ),
     h(
