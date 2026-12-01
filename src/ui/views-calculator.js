@@ -9,8 +9,49 @@ import { PIGGYBACK_SIZES_ML, BAG_OVERFILL_PROFILES } from '../core/piggyback.js'
 import { generateCprInstructions } from '../core/cpr-generator.js';
 import { DRUG_LIBRARY } from '../data/drug-library.js';
 import { getSettings, saveSettings } from '../data/storage.js';
+import { renderMtxBicarbPanel } from './views-mtx-bicarb.js';
 
 export function renderCalculatorView(ctx, init = {}) {
+  const outer = h('div', {});
+  let activeCalcTab = init.tab === 'mtx' ? 'mtx' : 'general';
+  const bodySlot = h('div', {});
+
+  const tabGeneral = h(
+    'button',
+    {
+      id: 'calc-tab-general',
+      className: `chip ${activeCalcTab === 'general' ? 'active' : ''}`,
+      onClick: () => selectCalcTab('general'),
+    },
+    '🧮 Calculadora IV General'
+  );
+  const tabMtx = h(
+    'button',
+    {
+      id: 'calc-tab-mtx',
+      className: `chip ${activeCalcTab === 'mtx' ? 'active' : ''}`,
+      onClick: () => selectCalcTab('mtx'),
+    },
+    '☣ Methotrexate + NaHCO3'
+  );
+
+  function selectCalcTab(tab) {
+    activeCalcTab = tab;
+    tabGeneral.classList.toggle('active', tab === 'general');
+    tabMtx.classList.toggle('active', tab === 'mtx');
+    bodySlot.replaceChildren(tab === 'mtx' ? renderMtxBicarbPanel() : buildGeneralCalculator(ctx, init));
+  }
+
+  outer.append(
+    h('div', { className: 'chip-group', style: 'margin-bottom:14px' }, tabGeneral, tabMtx),
+    bodySlot
+  );
+
+  selectCalcTab(activeCalcTab);
+  return outer;
+}
+
+function buildGeneralCalculator(ctx, init = {}) {
   const wrap = h('div', {});
   const settings = getSettings();
   let selectedMonograph = init.monograph || ctx.state.currentMonograph || DRUG_LIBRARY[0];

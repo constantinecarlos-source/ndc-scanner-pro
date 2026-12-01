@@ -135,6 +135,21 @@ export function renderHomeView(ctx) {
     h(
       'button',
       {
+        id: 'tile-mtx',
+        className: 'action-tile',
+        onClick: () => ctx.navigate('calculator', { tab: 'mtx' }),
+      },
+      h('span', { className: 'tile-icon' }, '☣'),
+      h(
+        'div',
+        {},
+        h('div', { className: 'tile-title' }, 'MTX + Bicarbonato'),
+        h('div', { className: 'tile-desc' }, 'Methotrexate + D5W + NaHCO3 (30/40 mEq/L) y bolsas por horas')
+      )
+    ),
+    h(
+      'button',
+      {
         id: 'tile-favorites',
         className: 'action-tile',
         onClick: () => ctx.navigate('library', { tab: 'favorites' }),
